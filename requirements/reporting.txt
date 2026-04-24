@@ -1,0 +1,4 @@
+# Reporting and Document Generation
+
+reportlab>=4.0.9,<5.0.0
+pillow>=10.2.0,<11.0.0

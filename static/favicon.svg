@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="32" height="32" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+  <!-- Ocean background -->
+  <rect width="32" height="32" rx="6" fill="#1e3a8a"/>
+  
+  <!-- Waves -->
+  <path d="M0 24 Q8 22, 16 24 T32 24 L32 32 L0 32 Z" fill="#3b82f6" opacity="0.6"/>
+  <path d="M0 27 Q8 25, 16 27 T32 27 L32 32 L0 32 Z" fill="#60a5fa" opacity="0.4"/>
+  
+  <!-- Lighthouse base -->
+  <rect x="13" y="18" width="6" height="8" fill="#dc2626" rx="0.5"/>
+  
+  <!-- Lighthouse top stripe -->
+  <rect x="13" y="14" width="6" height="2" fill="#ffffff"/>
+  
+  <!-- Lighthouse middle -->
+  <rect x="13" y="16" width="6" height="2" fill="#dc2626"/>
+  
+  <!-- Lighthouse light chamber -->
+  <rect x="12" y="10" width="8" height="4" fill="#fef3c7" stroke="#fbbf24" stroke-width="0.5" rx="1"/>
+  
+  <!-- Light beams -->
+  <path d="M16 12 L8 8 L10 10 Z" fill="#fbbf24" opacity="0.5"/>
+  <path d="M16 12 L24 8 L22 10 Z" fill="#fbbf24" opacity="0.5"/>
+  
+  <!-- Lighthouse roof -->
+  <path d="M16 6 L12 10 L20 10 Z" fill="#991b1b"/>
+</svg>

@@ -1,0 +1,14 @@
+# Development Dependencies
+
+-r base.txt
+-r test.txt
+
+# Code Quality
+black>=24.1.1,<25.0.0
+flake8>=7.0.0,<8.0.0
+isort>=5.13.2,<6.0.0
+mypy>=1.8.0,<2.0.0
+
+# Documentation
+mkdocs>=1.5.3,<2.0.0
+mkdocs-material>=9.5.6,<10.0.0

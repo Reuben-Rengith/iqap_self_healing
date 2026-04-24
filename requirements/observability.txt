@@ -1,0 +1,10 @@
+# Observability and Monitoring Dependencies
+
+# Prometheus metrics
+prometheus-client==0.19.0
+
+# Error tracking (optional but recommended)
+sentry-sdk[fastapi]==1.40.0
+
+# Additional logging utilities
+python-json-logger==2.0.7

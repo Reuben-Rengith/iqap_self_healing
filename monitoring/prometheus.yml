@@ -1,0 +1,27 @@
+# Prometheus Configuration for iQAP
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: 'iqap-monitor'
+
+# Alerting configuration (optional)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+# Scrape configurations
+scrape_configs:
+  # iQAP Backend
+  - job_name: 'iqap-backend'
+    static_configs:
+      - targets: ['localhost:8000']
+    metrics_path: '/metrics'
+    scrape_interval: 10s
+    
+  # Add more services here as needed
+  # - job_name: 'iqap-frontend'
+  #   static_configs:
+  #     - targets: ['localhost:3000']

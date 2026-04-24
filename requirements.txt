@@ -1,0 +1,35 @@
+# Main Requirements File - ALL FEATURES INCLUDED
+# This file includes ALL production dependencies including visual regression
+#
+# Installation:
+#   pip install -r requirements.txt
+#
+# For development (includes testing tools):
+#   pip install -r requirements/dev.txt
+#
+# Note: If using Python 3.13 on Windows, you may need Visual Studio Build Tools
+#       Python 3.12 recommended for hassle-free installation (all pre-built wheels)
+
+# Core Dependencies
+-r requirements/base.txt
+
+# AI and LLM
+-r requirements/ai.txt
+
+# LangChain and Agents
+-r requirements/langchain.txt
+
+# Browser Automation
+-r requirements/browser.txt
+
+# Reporting
+-r requirements/reporting.txt
+
+# Observability (Production)
+-r requirements/observability.txt
+
+# Visual Regression Testing
+-r requirements/visual-regression.txt
+
+# Testing (pytest, coverage)
+-r requirements/test.txt
