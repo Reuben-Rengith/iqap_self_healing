@@ -1,62 +1,50 @@
 # iQAP Backend
 
-FastAPI application (Python) for test execution, AI features, and APIs consumed by the frontend.
+FastAPI service for test execution, AI features, and APIs used by the frontend. Settings live in `app/core/config.py` (pydantic-settings).
 
-## Is this folder enough on its own?
+## Install (local)
 
-**Mostly, yes** for running the API: Python virtualenv, install requirements, PostgreSQL (or your `DATABASE_URL`), `.env`, then Uvicorn.
-
-**Not included** in this folder: root `docker-compose*.yml`, `terraform-infra/`, root CI, and browser/OS dependencies documented in the main monorepo README (e.g. Playwright, shared memory for containers). After moving to a separate repo, replicate or reference those in your own ops docs.
-
-## Environment variables
-
-Settings are defined in `app/core/config.py` (pydantic-settings).
-
-### How they are loaded
-
-1. **`.env`** in the **backend project root** (same directory as `requirements.txt` / `Dockerfile`, i.e. where you run Uvicorn from in local dev). Pydantic loads this file once at import time.
-2. **Process environment** variables (shell, Docker `environment:`, Kubernetes secrets, CI) **override** values from `.env`.
-
-There is **no** loading of a parent repository’s `.env`; each backend repo is self-contained.
-
-### What to set
-
-1. Copy **`cp .env.sample .env`** in this directory.
-2. Set at least **`DATABASE_URL`** and any keys required for your **`LLM_PROVIDER`** (e.g. `GROQ_API_KEY`).
-
-Variables used only by **Docker Compose for Postgres** (`POSTGRES_USER`, etc.) stay in **compose** or infra config unless this app reads them.
-
-### Migrating from one shared root `.env`
-
-Copy every **backend-relevant** key into **`backend/.env`** in this repo (or inject them in deployment). Do not rely on a file above this directory.
-
-### CORS
-
-If the React app is served from a different origin than this API, set **`CORS_ORIGINS`** to a comma-separated list of allowed origins (see `.env.sample`). If unset, local Vite URLs remain the default.
-
-## Run (development)
-
-From the **`backend`** directory (with venv activated):
+From the **repository root** (this folder):
 
 ```bash
+python -m venv venv
+source venv/bin/activate   # Linux / macOS
+venv\Scripts\activate      # Windows
+
 pip install -r requirements.txt
-# Windows: set DATABASE_URL=...  or use .env
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+pip install -r requirements/dev.txt   # optional: formatters, linters, mypy
+
+cp .env.sample .env
+# Edit .env: set DATABASE_URL (PostgreSQL), SECRET_KEY, LLM keys (see .env.sample)
+
+playwright install chromium
+
+alembic upgrade head
+
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Use `requirements/dev.txt` if you need test and dev tooling (see comments in `requirements.txt`).
+Use **PostgreSQL** for `DATABASE_URL` in real environments. Python **3.12** is the smoothest choice on Windows (see `requirements.txt`).
 
-## Splitting secrets from a shared monorepo `.env`
+## Environment
 
-| Variable / group              | Stays on backend? |
-|------------------------------|-------------------|
-| `DATABASE_URL`, `SECRET_KEY` | Yes               |
-| `GROQ_API_KEY`, other LLM keys | Yes               |
-| `CORS_ORIGINS`               | Yes (when FE is another origin) |
-| `VITE_*`                     | No — those belong in the **frontend** repo only |
+- **`.env`** in this repo root is loaded at startup; **process / Docker / CI** env vars override it.
+- **`CORS_ORIGINS`**: comma-separated list when the frontend is on another origin; defaults include local Vite URLs if unset.
+- Frontend **`VITE_*`** variables belong only in the frontend repo, not here.
 
-The frontend should only receive the **public API base URL** via its own `VITE_API_URL`, not database or LLM secrets.
+## CI / GitLab
 
-## Git ignore
+Pipeline definition: **`.gitlab-ci.yml`** (lint, format, `code_quality`, mypy, tests with coverage, security templates, optional container push / ECS deploy). Tune job variables and rules in GitLab as needed.
 
-This directory includes **`.gitignore`** for a **standalone backend repository**. If this tree still lives inside a monorepo, root and nested rules both apply.
+## Docker
+
+Image layout matches a typical service Dockerfile: **`requirements.txt`** install, **`PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`**, copy **`alembic.ini`**, **`migrations/`**, **`app/`**, **`src/`**, **`adapters/`**, **`static/`**, seed **`.env`** from **`.env.sample`**, non-root **`appuser`**, **`entrypoint.sh`**.
+
+**`entrypoint.sh`** runs **`alembic upgrade head`** then **`uvicorn`** (no `--reload`). Set **`SKIP_DB_MIGRATIONS=1`** to skip migrations. **`BACKEND_HOST`** / **`BACKEND_PORT`** default to `0.0.0.0` / `8000`.
+
+```bash
+docker build -t iqap-backend .
+docker run --rm -p 8000:8000 --env-file .env iqap-backend
+```
+
+Override config with **`--env-file`** or **`-e`**; do not rely on the baked-in sample **`.env`** for real secrets. Health check: **`GET /health`** on port **8000** (align compose health checks with **`BACKEND_PORT`** if you change it).
