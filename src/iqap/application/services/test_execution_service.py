@@ -452,6 +452,16 @@ class TestExecutionService:
             
             passed_steps = 0
             failed_steps = 0
+
+            fallback_target_url = None
+            if db:
+                try:
+                    from app.models.models import TestRun as DBTestRun
+                    tr = db.query(DBTestRun).filter(DBTestRun.id == test_run_id).first()
+                    if tr and getattr(tr, "target_url", None):
+                        fallback_target_url = (tr.target_url or "").strip() or None
+                except Exception as e:
+                    logger.debug("Could not load TestRun.target_url for goto fallback: %s", e)
             
             # Pre-execution validation: Check for duplicate selectors in type actions
             self._validate_test_steps(steps, test_run_id, db)
@@ -674,9 +684,12 @@ class TestExecutionService:
                 
                 # Execute action (with self-healing if enabled)
                 try:
+                    exec_step = step
+                    if action == "goto" and fallback_target_url:
+                        exec_step = {**step, "fallback_url": fallback_target_url}
                     result = await driver.execute_action(
                         action_name=action,
-                        **step
+                        **exec_step
                     )
                     
                     # SELF-HEALING INTEGRATION
@@ -813,6 +826,8 @@ class TestExecutionService:
                                             # Retry action with healed selector
                                             step_with_healed_selector = step.copy()
                                             step_with_healed_selector["selector"] = healed_selector
+                                            if action == "goto" and fallback_target_url:
+                                                step_with_healed_selector["fallback_url"] = fallback_target_url
                                             
                                             logger.info(f"Retrying action with healed selector...")
                                             result = await driver.execute_action(

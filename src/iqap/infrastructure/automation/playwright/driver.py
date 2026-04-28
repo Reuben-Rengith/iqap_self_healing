@@ -511,11 +511,19 @@ class PlaywrightDriver:
             # Get cookies
             cookies = self.context.cookies() if self.context else []
             
-            # Get localStorage
-            local_storage = self.page.evaluate("() => Object.assign({}, window.localStorage)")
+            # Get localStorage (may fail on about:blank / opaque origins after failed navigation)
+            try:
+                local_storage = self.page.evaluate("() => Object.assign({}, window.localStorage)")
+            except Exception as ls_err:
+                logger.debug("localStorage not readable (restricted document): %s", ls_err)
+                local_storage = {}
             
             # Get sessionStorage
-            session_storage = self.page.evaluate("() => Object.assign({}, window.sessionStorage)")
+            try:
+                session_storage = self.page.evaluate("() => Object.assign({}, window.sessionStorage)")
+            except Exception as ss_err:
+                logger.debug("sessionStorage not readable (restricted document): %s", ss_err)
+                session_storage = {}
             
             # Get current URL
             current_url = self.page.url
