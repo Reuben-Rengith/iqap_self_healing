@@ -232,6 +232,27 @@ class TestGenerationPrompts:
         else:
             base_prompt += TestGenerationPrompts._get_exploratory_examples_prompt()
         
+        base_prompt += "\n\n" + "=" * 80
+        base_prompt += "\nFINAL OUTPUT RULE — BATCH (ONE-SHOT) GENERATION (READ LAST)"
+        base_prompt += "\n" + "=" * 80
+        base_prompt += "\nReply with ONE JSON value only (markdown code fence optional)."
+        base_prompt += "\nThe ROOT must be an object with EITHER:"
+        base_prompt += (
+            '\n  • "test_cases": [ { "name", "type", "description", "steps": [ step, step, ... ] } ]'
+        )
+        base_prompt += '\n  • "steps": [ step, step, ... ]'
+        base_prompt += "\n"
+        base_prompt += '\nEach "step" is one object like {"action": "...", "description": "...", ...}.'
+        base_prompt += "\nAll inline {\"action\": ...} examples above describe INDIVIDUAL ITEMS"
+        base_prompt += '\ninside the "steps" array — NOT the root shape of your entire answer.'
+        base_prompt += "\n"
+        base_prompt += '\nWRONG: emitting only one bare root object such as {"action":"goto",...}'
+        base_prompt += '\nwithout wrapping it in "steps": [...] or "test_cases": [...].'
+        base_prompt += "\n"
+        base_prompt += "\nFor login flows or any multi-step user story, put EVERY action as its own"
+        base_prompt += "\nobject in the SAME \"steps\" array (or inside one test case's \"steps\")."
+        base_prompt += "\n" + "=" * 80
+        
         return base_prompt
     
     @staticmethod

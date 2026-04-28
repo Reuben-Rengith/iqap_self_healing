@@ -6,7 +6,7 @@ Contains shared logic for all LLM providers.
 import json
 import logging
 import re
-from typing import Dict, Any, List
+from typing import Any, Dict, List
 from abc import abstractmethod
 
 from ..interfaces import ILLMProvider, LLMResponse
@@ -657,6 +657,55 @@ class BaseLLMProvider(ILLMProvider):
         
         return steps
     
+    @staticmethod
+    def _coerce_generation_json_shape(parsed: Any) -> Any:
+        """
+        Align LLM JSON with what _parse_llm_response expects.
+
+        Some models mirror the per-step RESPONSE FORMAT example (one object with
+        \"action\") for full runs, which would otherwise parse as empty (no top-level
+        \"steps\" or \"test_cases\"). Also normalizes common camelCase keys.
+        """
+        if isinstance(parsed, list):
+            steps = [x for x in parsed if isinstance(x, dict) and isinstance(x.get("action"), str)]
+            if steps:
+                logger.info(
+                    "Coerced LLM JSON: root list of step objects -> {\"steps\": [...]} (%d steps)",
+                    len(steps),
+                )
+                return {"steps": steps}
+            return parsed
+
+        if not isinstance(parsed, dict):
+            return parsed
+
+        out = dict(parsed)
+        if "test_cases" not in out and "testCases" in out:
+            out["test_cases"] = out.pop("testCases")
+        if "steps" not in out and "Steps" in out:
+            out["steps"] = out.pop("Steps")
+
+        if "test_cases" in out and isinstance(out["test_cases"], list):
+            fixed_cases = []
+            for tc in out["test_cases"]:
+                if isinstance(tc, dict) and "steps" not in tc and "Steps" in tc:
+                    tc = dict(tc)
+                    tc["steps"] = tc.pop("Steps")
+                fixed_cases.append(tc)
+            out["test_cases"] = fixed_cases
+
+        if "test_cases" in out or "steps" in out:
+            return out
+
+        if isinstance(out.get("action"), str):
+            logger.info(
+                'Coerced LLM JSON: single step object -> {"steps": [object]} (action=%s)',
+                out.get("action"),
+            )
+            return {"steps": [out]}
+
+        return out
+    
     def _parse_llm_response(
         self,
         raw_response: str,
@@ -684,6 +733,20 @@ class BaseLLMProvider(ILLMProvider):
             
             # Parse JSON
             parsed = json.loads(json_str)
+            parsed = self._coerce_generation_json_shape(parsed)
+            if not isinstance(parsed, dict):
+                logger.warning(
+                    "%s: expected JSON object after shape coercion, got %s",
+                    provider_name,
+                    type(parsed).__name__,
+                )
+                return LLMResponse(
+                    steps=[],
+                    raw_response=raw_response,
+                    provider=provider_name,
+                    model=model_name,
+                    tokens_used=tokens_used,
+                )
             
             # Handle new format with multiple test cases
             if "test_cases" in parsed:
