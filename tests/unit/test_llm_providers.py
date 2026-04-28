@@ -238,6 +238,36 @@ class TestBaseLLMProvider:
         assert response.provider == "Test"
         assert response.model == "test-model"
         assert response.tokens_used == 50
+
+    def test_parse_llm_response_single_step_object(self):
+        """Models that mirror per-step format emit one object; coerce to steps array."""
+        provider = MockLLMProvider()
+        raw_response = (
+            '{"action": "goto", "url": "https://www.saucedemo.com/", '
+            '"description": "Open Sauce Demo"}'
+        )
+        response = provider._parse_llm_response(
+            raw_response=raw_response,
+            provider_name="Bedrock",
+            model_name="claude",
+            tokens_used=10,
+        )
+        assert len(response.steps) == 1
+        assert response.steps[0]["action"] == "goto"
+
+    def test_parse_llm_response_test_cases_camel_case_steps(self):
+        provider = MockLLMProvider()
+        raw_response = """
+        {"testCases": [{"name": "Login", "type": "positive", "description": "x",
+          "Steps": [{"action": "goto", "url": "https://example.com", "description": "Open"}]}]}
+        """
+        response = provider._parse_llm_response(
+            raw_response=raw_response,
+            provider_name="Test",
+            model_name="test-model",
+        )
+        assert len(response.steps) == 1
+        assert response.steps[0]["action"] == "goto"
     
     @pytest.mark.asyncio
     async def test_parse_llm_response_invalid_json(self):

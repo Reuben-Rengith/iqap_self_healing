@@ -7,12 +7,58 @@ Each action is a separate class following the Command pattern.
 import time
 import logging
 from typing import Any, Optional
+from urllib.parse import urljoin
+
 from playwright.sync_api import Page
 
 from ...interfaces import IBrowserAction, ActionResult
 
 
 logger = logging.getLogger(__name__)
+
+
+def normalize_goto_url(raw: Optional[str], fallback_url: Optional[str] = None) -> str:
+    """
+    Produce an absolute http(s) URL for Playwright page.goto.
+
+    Handles: empty URL, ``//host``, ``www.host.com``, ``host/path`` without scheme,
+    leading ``/`` paths (joined with fallback origin), and unsubstituted ``{{...}}`` templates.
+    """
+    u = (raw or "").strip() if isinstance(raw, str) else ""
+    fb = (fallback_url or "").strip() if isinstance(fallback_url, str) else ""
+
+    if "{{" in u and "}}" in u:
+        if fb:
+            return normalize_goto_url(fb, None)
+        raise ValueError("goto url contains an unsubstituted template (e.g. {{target_url}}) and no fallback_url")
+
+    if not u:
+        if fb:
+            return normalize_goto_url(fb, None)
+        raise ValueError("goto url is empty")
+
+    lower = u.lower()
+    if lower.startswith(("http://", "https://")):
+        return u
+
+    if u.startswith("//"):
+        return "https:" + u
+
+    if u.startswith("/") and fb:
+        base = normalize_goto_url(fb, None).rstrip("/")
+        return urljoin(base + "/", u.lstrip("/"))
+
+    host_part = u.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    looks_like_host = (
+        "." in host_part
+        or host_part.lower().startswith("localhost")
+    )
+    if looks_like_host and "://" not in u:
+        fixed = "https://" + u
+        logger.info("goto: added https:// scheme to URL %r -> %r", raw, fixed)
+        return fixed
+
+    raise ValueError(f"url must start with http:// or https:// (got {raw!r})")
 
 
 class GotoAction(IBrowserAction):
@@ -25,21 +71,25 @@ class GotoAction(IBrowserAction):
     """
     
     def validate_parameters(self, **kwargs: Any) -> None:
-        if 'url' not in kwargs:
-            raise ValueError("GotoAction requires 'url' parameter")
-        
-        url = kwargs['url']
-        if not url or not isinstance(url, str):
-            raise ValueError("url must be a non-empty string")
-        
-        if not url.startswith(('http://', 'https://')):
-            raise ValueError("url must start with http:// or https://")
+        normalize_goto_url(
+            kwargs.get("url") or kwargs.get("target_url"),
+            kwargs.get("fallback_url") or kwargs.get("base_url"),
+        )
     
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         """Navigate to URL."""
-        self.validate_parameters(**kwargs)
-        
-        url = kwargs['url']
+        try:
+            url = normalize_goto_url(
+                kwargs.get("url") or kwargs.get("target_url"),
+                kwargs.get("fallback_url") or kwargs.get("base_url"),
+            )
+        except ValueError as e:
+            return ActionResult.failure_result(
+                message=str(e),
+                data={"url": kwargs.get("url"), "raw": kwargs.get("url")},
+                execution_time_ms=0,
+            )
+
         timeout = kwargs.get('timeout', 30000)
         
         start_time = time.time()
