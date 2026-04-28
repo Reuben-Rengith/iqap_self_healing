@@ -26,41 +26,8 @@ def get_agent_orchestrator():
         logger.info("Creating Multi-Agent Orchestrator singleton...")
         # Use new LLM provider factory
         from app.core.config import settings
-        provider = settings.LLM_PROVIDER.lower()
-        
-        llm_config = {
-            "provider": provider,
-        }
-        
-        # Provider-specific API keys and models
-        if provider == "groq":
-            llm_config["api_key"] = settings.GROQ_API_KEY
-            llm_config["model"] = settings.GROQ_MODEL
-        elif provider == "openai":
-            llm_config["api_key"] = settings.OPENAI_API_KEY
-            llm_config["model"] = settings.OPENAI_MODEL
-        elif provider == "claude":
-            llm_config["api_key"] = settings.CLAUDE_API_KEY
-            llm_config["model"] = settings.CLAUDE_MODEL
-        elif provider == "gemini":
-            llm_config["api_key"] = settings.GEMINI_API_KEY
-            llm_config["model"] = settings.GEMINI_MODEL
-        
-        # Add SSL/proxy configuration (for corporate networks)
-        if settings.HTTP_PROXY:
-            llm_config["http_proxy"] = settings.HTTP_PROXY
-        if settings.HTTPS_PROXY:
-            llm_config["https_proxy"] = settings.HTTPS_PROXY
-        if settings.NO_PROXY:
-            llm_config["no_proxy"] = settings.NO_PROXY
-        if settings.SSL_CERT_FILE:
-            llm_config["ssl_cert_file"] = settings.SSL_CERT_FILE
-        
-        # Handle SSL verification (convert string "true"/"false" to boolean)
-        ssl_verify_str = settings.SSL_VERIFY.lower()
-        llm_config["ssl_verify"] = ssl_verify_str != "false"
-        
-        llm_provider = LLMProviderFactory.create_from_config(llm_config)
+
+        llm_provider = LLMProviderFactory.create_from_config(settings.get_llm_factory_config())
         
         # Create orchestrator once and cache it
         _orchestrator_instance = MultiAgentOrchestrator(llm_provider=llm_provider)

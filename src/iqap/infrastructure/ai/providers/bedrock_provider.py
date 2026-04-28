@@ -70,6 +70,8 @@ class BedrockProvider(BaseLLMProvider):
         aws_region: str = None,
         model: str = None,
         timeout: int = 60,
+        temperature: float = 0.1,
+        max_tokens: int = 2048,
         **kwargs
     ):
         """
@@ -81,8 +83,12 @@ class BedrockProvider(BaseLLMProvider):
             aws_region: AWS region for Bedrock service
             model: Model ID or family name (e.g., "claude", "llama3", or full ID)
             timeout: Request timeout in seconds
+            temperature: Sampling temperature for Converse inferenceConfig
+            max_tokens: maxTokens for Converse inferenceConfig
         """
         super().__init__()
+        self.temperature = float(temperature)
+        self.max_tokens = int(max_tokens)
         
         # Lazy import boto3 to avoid issues if not installed
         try:
@@ -260,8 +266,8 @@ class BedrockProvider(BaseLLMProvider):
                     {"role": "user", "content": user_prompt}
                 ],
                 system_prompt=system_prompt,
-                temperature=0.1,
-                max_tokens=4096
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
             )
             
             # Parse response
@@ -301,8 +307,8 @@ class BedrockProvider(BaseLLMProvider):
                 messages=[
                     {"role": "user", "content": prompt}
                 ],
-                temperature=0.1,
-                max_tokens=2048
+                temperature=self.temperature,
+                max_tokens=self.max_tokens,
             )
             
             return response_text

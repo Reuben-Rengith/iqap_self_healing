@@ -97,11 +97,15 @@ class LLMProviderFactory:
             aws_access_key_id = kwargs.pop('aws_access_key_id', None)
             aws_secret_access_key = kwargs.pop('aws_secret_access_key', None)
             aws_region = kwargs.pop('aws_region', None)
+            temperature = kwargs.pop('temperature', None)
+            max_tokens = kwargs.pop('max_tokens', None)
             return BedrockProvider(
                 aws_access_key_id=aws_access_key_id,
                 aws_secret_access_key=aws_secret_access_key,
                 aws_region=aws_region,
                 model=model or "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                temperature=0.1 if temperature is None else float(temperature),
+                max_tokens=2048 if max_tokens is None else int(max_tokens),
                 **kwargs
             )
         

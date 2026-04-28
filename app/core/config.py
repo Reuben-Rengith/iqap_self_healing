@@ -1,6 +1,6 @@
 from pydantic_settings import BaseSettings
 from pydantic import ConfigDict
-from typing import Optional
+from typing import Any, Dict, Optional
 import os
 
 class Settings(BaseSettings):
@@ -46,6 +46,15 @@ class Settings(BaseSettings):
     CLAUDE_MODEL: str = "claude-3-5-sonnet-20241022"
     GEMINI_MODEL: str = "gemini-1.5-flash"
     BEDROCK_MODEL: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"  # AWS Bedrock model ID
+    # Optional: cross-runtime name (e.g. ECS/K8s). When set, overrides BEDROCK_MODEL for the chat LLM.
+    AWS_LLM_MODEL_ID: Optional[str] = None
+    # Used by InvokeModel-style clients elsewhere; Bedrock Converse does not require this field.
+    LLM_MODEL_VERSION: Optional[str] = None
+    LLM_TEMPERATURE: float = 0.1
+    LLM_MAX_TOKENS: int = 2048
+    # Reserved for RAG / future Bedrock embedding use (not wired to local sentence-transformers today).
+    AWS_EMBEDDING_MODEL: Optional[str] = None
+    MAX_CHUNK_SIZE_FOR_EMBEDDING: int = 8000
     
     LLM_TIMEOUT: int = 30  # Timeout in seconds for LLM API calls
     
@@ -84,6 +93,44 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="allow"  # Allow extra fields from .env (e.g., agent-specific LLM providers)
     )
+
+    def get_llm_factory_config(self) -> Dict[str, Any]:
+        """Build kwargs for LLMProviderFactory.create_from_config (all code paths)."""
+        provider = self.LLM_PROVIDER.lower()
+        config: Dict[str, Any] = {"provider": provider}
+
+        if provider == "groq":
+            config["api_key"] = self.GROQ_API_KEY
+            config["model"] = self.GROQ_MODEL
+        elif provider == "openai":
+            config["api_key"] = self.OPENAI_API_KEY
+            config["model"] = self.OPENAI_MODEL
+        elif provider == "claude":
+            config["api_key"] = self.CLAUDE_API_KEY
+            config["model"] = self.CLAUDE_MODEL
+        elif provider == "gemini":
+            config["api_key"] = self.GEMINI_API_KEY
+            config["model"] = self.GEMINI_MODEL
+        elif provider == "bedrock":
+            config["aws_access_key_id"] = self.AWS_ACCESS_KEY_ID
+            config["aws_secret_access_key"] = self.AWS_SECRET_ACCESS_KEY
+            config["aws_region"] = self.AWS_REGION
+            config["model"] = self.AWS_LLM_MODEL_ID or self.BEDROCK_MODEL
+            config["temperature"] = self.LLM_TEMPERATURE
+            config["max_tokens"] = self.LLM_MAX_TOKENS
+
+        if self.HTTP_PROXY:
+            config["http_proxy"] = self.HTTP_PROXY
+        if self.HTTPS_PROXY:
+            config["https_proxy"] = self.HTTPS_PROXY
+        if self.NO_PROXY:
+            config["no_proxy"] = self.NO_PROXY
+        if self.SSL_CERT_FILE:
+            config["ssl_cert_file"] = self.SSL_CERT_FILE
+
+        ssl_verify_str = self.SSL_VERIFY.lower()
+        config["ssl_verify"] = ssl_verify_str != "false"
+        return config
 
 # Global settings instance
 settings = Settings()

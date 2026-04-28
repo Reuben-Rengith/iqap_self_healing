@@ -261,37 +261,7 @@ class TestExecutorAdapter:
     
     def _get_llm_config(self) -> dict:
         """Get LLM configuration from settings."""
-        provider = settings.LLM_PROVIDER.lower()
-        
-        # Base config
-        config = {
-            "provider": provider,
-            "http_proxy": settings.HTTP_PROXY if hasattr(settings, 'HTTP_PROXY') else None,
-            "https_proxy": settings.HTTPS_PROXY if hasattr(settings, 'HTTPS_PROXY') else None,
-            "ssl_verify": settings.SSL_VERIFY.lower() != "false" if hasattr(settings, 'SSL_VERIFY') else True,
-        }
-        
-        # Provider-specific API keys and models
-        if provider == "groq":
-            config["api_key"] = settings.GROQ_API_KEY
-            config["model"] = settings.GROQ_MODEL
-        elif provider == "openai":
-            config["api_key"] = settings.OPENAI_API_KEY
-            config["model"] = settings.OPENAI_MODEL
-        elif provider == "claude":
-            config["api_key"] = settings.CLAUDE_API_KEY
-            config["model"] = settings.CLAUDE_MODEL
-        elif provider == "gemini":
-            config["api_key"] = settings.GEMINI_API_KEY
-            config["model"] = settings.GEMINI_MODEL
-        elif provider == "bedrock":
-            # AWS Bedrock uses AWS credentials instead of a simple API key
-            config["aws_access_key_id"] = settings.AWS_ACCESS_KEY_ID if hasattr(settings, 'AWS_ACCESS_KEY_ID') else None
-            config["aws_secret_access_key"] = settings.AWS_SECRET_ACCESS_KEY if hasattr(settings, 'AWS_SECRET_ACCESS_KEY') else None
-            config["aws_region"] = settings.AWS_REGION if hasattr(settings, 'AWS_REGION') else None
-            config["model"] = settings.BEDROCK_MODEL if hasattr(settings, 'BEDROCK_MODEL') else "anthropic.claude-3-5-sonnet-20241022-v2:0"
-        
-        return config
+        return settings.get_llm_factory_config()
     
     async def generate_steps_only(self, test_run_id: int, db: Session) -> None:
         """
