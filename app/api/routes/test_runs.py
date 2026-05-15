@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Body, Request
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from typing import List, Dict
 from pydantic import BaseModel
@@ -838,8 +839,7 @@ async def update_test_step(
     db: Session = Depends(get_db)
 ):
     """Update a specific test step"""
-    logger.info(f"========== UPDATE STEP ENDPOINT CALLED ==========")
-    logger.info(f"test_run_id: {test_run_id}, step_id: {step_id} (type: {type(step_id)})")
+    logger.debug("update_test_step called: test_run_id=%s step_id=%s", test_run_id, step_id)
     try:
         # Verify test run exists
         test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
@@ -986,7 +986,7 @@ async def delete_test_step(
     step_id: int,
     db: Session = Depends(get_db)
 ):
-    """Delete a specific test step"""
+    """Delete a specific test step and renumber remaining steps in one transaction."""
     try:
         # Verify test run exists
         test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
@@ -1000,9 +1000,43 @@ async def delete_test_step(
         ).first()
         if not step:
             raise HTTPException(status_code=404, detail="Test step not found")
-        
-        # Delete the step
+
+        deleted_step_number = step.step_number
+        raw_group = step.test_case_group
+        grouped = bool(raw_group and str(raw_group).strip())
+
         db.delete(step)
+        db.flush()
+
+        # Match frontend semantics: grouped steps only renumber within the same group;
+        # ungrouped (null/empty) only renumber other ungrouped steps.
+        if grouped:
+            siblings = (
+                db.query(TestStep)
+                .filter(
+                    TestStep.test_run_id == test_run_id,
+                    TestStep.test_case_group == raw_group,
+                    TestStep.step_number > deleted_step_number,
+                )
+                .all()
+            )
+        else:
+            siblings = (
+                db.query(TestStep)
+                .filter(
+                    TestStep.test_run_id == test_run_id,
+                    or_(
+                        TestStep.test_case_group.is_(None),
+                        TestStep.test_case_group == "",
+                    ),
+                    TestStep.step_number > deleted_step_number,
+                )
+                .all()
+            )
+
+        for s in siblings:
+            s.step_number -= 1
+
         db.commit()
         
         return {"message": "Test step deleted successfully"}
