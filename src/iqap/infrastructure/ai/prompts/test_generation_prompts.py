@@ -599,8 +599,8 @@ SPECIAL: BANNERS - THERE ARE TWO DIFFERENT BANNER TYPES (CRITICAL!):
 - This is the ORANGE banner that appears after login with "We made updates..." text
 
 🔵 BANNER TYPE 2: Function Layout Banner (BLUE/GRAY banner - appears in MODELING page):
-- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner", "blue banner"
-- "Close function banner" / "close modeling banner" / "close announcement banner" / "close layout banner"
+- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner", "announcement bar", "blue banner"
+- "Close function banner" / "close modeling banner" / "close announcement banner" / "close announcement bar" / "close layout banner" / "close announcement bar if any"
   → {{"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function layout banner if present"}}
 - This is the BLUE/GRAY banner about "Input, Signature, Checks will be moved to Properties panel..."
 
@@ -1292,10 +1292,10 @@ NEVER combine multiple selections into one step! Each column/field gets its own 
 🔵 BANNER TYPE 2: Function Layout Banner (BLUE/GRAY banner in MODELING page):
 - This is the blue/gray banner about "Input, Signature, Checks will be moved to Properties panel..."
 - Appears in the modeling/environment page
-- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner"
+- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner", "announcement bar"
 - Use action: click_if_present (NOT regular click!)
 - Selector: [data-test-id='function-layout-banner-cancel']
-- "close function banner" / "close modeling banner" / "close announcement banner" → 
+- "close function banner" / "close modeling banner" / "close announcement banner" / "close announcement bar" / "close announcement bar if any" → 
   {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function layout banner if present"}
 
 Use the CORRECT banner type based on CONTEXT (login vs modeling page)!
@@ -1437,6 +1437,7 @@ For optional elements that may or may not appear, use the click_if_present actio
 - This action WILL NOT FAIL if element is not found - it will be skipped gracefully
 - "If info bar appears, close it" → {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close", "description": "Close info bar if present"}
 - "Close function banner if present" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function banner if present"}
+- "Close announcement bar if any" / "Close announcement bar if present" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close announcement bar if present"}
 - "If cookie banner shows, dismiss it" → {"action": "click_if_present", "selector": ".cookie-banner .close", "description": "Dismiss cookie banner if shown"}
 - NEVER use regular "click" for conditional elements - the test will FAIL if element is missing!
 - ALWAYS use "click_if_present" when user says "if X appears" or "close X if present"
@@ -1716,7 +1717,7 @@ SMART FALLBACK SELECTORS - check in this order:
 
 **BANNERS vs NOTIFICATION ICON (CRITICAL!):**
 - 🟠 INFO BAR (orange banner after login): "close info bar" / "close orange banner" → {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close"}
-- 🔵 FUNCTION BANNER (blue/gray banner in modeling): "close function banner" / "close modeling banner" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']"}
+- 🔵 FUNCTION BANNER (blue/gray banner in modeling): "close function banner" / "close modeling banner" / "close announcement bar" / "close announcement bar if any" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']"}
 - 🔔 NOTIFICATION ICON (bell in header): "open notifications" → {"action": "click", "selector": "[data-test-id='notifications-btn']"}
 - These are THREE DIFFERENT elements! Use correct keywords to get correct selector!
 

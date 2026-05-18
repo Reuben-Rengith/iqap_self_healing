@@ -182,7 +182,7 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     #
     # 2. Function Layout Banner (blue/gray banner in modeling page)
     #    - Selector: [data-test-id='function-layout-banner-cancel']
-    #    - Keywords: "function banner", "modeling banner", "layout banner", "blue banner"
+    #    - Keywords: "function banner", "modeling banner", "layout banner", "announcement bar/banner", "blue banner"
     # ==========================================================================
     
     # Function Layout Banner (Modeling page - blue/gray announcement banner)
@@ -193,6 +193,9 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     "modeling page banner": "[data-test-id='function-layout-banner-cancel']",
     "blue banner": "[data-test-id='function-layout-banner-cancel']",
     "announcement banner": "[data-test-id='function-layout-banner-cancel']",
+    # Users often say "bar" instead of "banner" — must still map to layout cancel
+    "close announcement bar": "[data-test-id='function-layout-banner-cancel']",
+    "announcement bar": "[data-test-id='function-layout-banner-cancel']",
     "close function banner": "[data-test-id='function-layout-banner-cancel']",
     "close modeling banner": "[data-test-id='function-layout-banner-cancel']",
     "close layout banner": "[data-test-id='function-layout-banner-cancel']",
