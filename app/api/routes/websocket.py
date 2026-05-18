@@ -1,8 +1,7 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 import logging
 
-from app.core.database import get_db
+from app.core.database import get_session_local, safe_close_session
 from app.models.models import TestRun
 from app.services.websocket_manager import WebSocketManager
 
@@ -15,18 +14,22 @@ websocket_manager = WebSocketManager()
 
 @router.websocket("/execute/{test_run_id}")
 async def websocket_endpoint(
-    websocket: WebSocket, 
+    websocket: WebSocket,
     test_run_id: int,
-    db: Session = Depends(get_db)
 ):
     """WebSocket endpoint for real-time test execution updates"""
     try:
-        # Verify test run exists
-        test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+        # Short-lived DB session only — do not hold a connection for the whole run.
+        db = get_session_local()()
+        try:
+            test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+        finally:
+            safe_close_session(db)
+
         if not test_run:
             await websocket.close(code=4004, reason="Test run not found")
             return
-        
+
         # Accept connection
         await websocket_manager.connect(websocket, test_run_id)
         logger.info(f"WebSocket connected for test run {test_run_id}")

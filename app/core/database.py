@@ -1,4 +1,5 @@
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from app.core.config import settings
@@ -38,13 +39,26 @@ def get_session_local():
 # Base class for ORM models
 Base = declarative_base()
 
+def safe_close_session(db) -> None:
+    """Close a session; tolerate stale SSL/DB connections on teardown."""
+    try:
+        db.close()
+    except OperationalError as exc:
+        # Common when a long-lived handler (e.g. WebSocket) outlives the DB connection.
+        logger.warning("Database session close skipped (stale connection): %s", exc)
+        try:
+            db.invalidate()
+        except Exception:
+            pass
+
+
 # Dependency to get database session
 def get_db():
     db = get_session_local()()
     try:
         yield db
     finally:
-        db.close()
+        safe_close_session(db)
 
 def create_default_visual_regression_configs():
     """Create default visual regression configurations if they don't exist"""
