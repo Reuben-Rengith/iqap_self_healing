@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Body, Request
-from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from collections import defaultdict
+
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Body, Request, Query
+from sqlalchemy import or_, update
+from sqlalchemy.orm import Session, load_only
 from typing import List, Dict
 from pydantic import BaseModel
 import logging
@@ -14,6 +16,7 @@ from app.schemas.schemas import (
     TestStepEdit, TestStepCreateNew, TestStepReorder
 )
 from app.services.websocket_manager import WebSocketManager
+from app.services.test_run_deletion_service import delete_test_run_cascade
 
 # NEW: Use adapter for gradual migration to new architecture
 import sys
@@ -38,6 +41,69 @@ def parse_is_prerequisite(extra_params_str: str) -> bool:
         except (json.JSONDecodeError, TypeError):
             return False
     return False
+
+
+def step_to_list_response(step: TestStep) -> TestStepResponse:
+    """Lightweight step payload for history/list views (no selenium_code blobs)."""
+    return TestStepResponse(
+        id=step.id,
+        step_number=step.step_number,
+        action=step.action,
+        description=None,
+        selector=None,
+        value=None,
+        url=None,
+        expected_result=None,
+        actual_result=None,
+        status=step.status,
+        error_message=None,
+        execution_time_ms=step.execution_time_ms,
+        executed_at=None,
+        test_case_group=None,
+        test_case_type=None,
+        selenium_code=None,
+        language=None,
+        framework=None,
+        browser_type=None,
+        is_prerequisite=False,
+    )
+
+
+def step_to_response(step: TestStep) -> TestStepResponse:
+    """Build API response for a single test step."""
+    return TestStepResponse(
+        id=step.id,
+        step_number=step.step_number,
+        action=step.action,
+        description=step.description,
+        selector=step.selector,
+        value=step.value,
+        url=step.url,
+        expected_result=step.expected_result,
+        actual_result=step.actual_result,
+        status=step.status,
+        error_message=step.error_message,
+        execution_time_ms=step.execution_time_ms,
+        executed_at=step.executed_at,
+        test_case_group=step.test_case_group,
+        test_case_type=step.test_case_type,
+        selenium_code=step.selenium_code,
+        language=step.language,
+        framework=step.framework,
+        browser_type=step.browser_type,
+        is_prerequisite=parse_is_prerequisite(step.extra_params),
+    )
+
+
+def fetch_step_responses(db: Session, test_run_id: int) -> list[TestStepResponse]:
+    """Load ordered steps for a test run."""
+    steps = (
+        db.query(TestStep)
+        .filter(TestStep.test_run_id == test_run_id)
+        .order_by(TestStep.step_number)
+        .all()
+    )
+    return [step_to_response(step) for step in steps]
 
 # Initialize services using new architecture
 # The adapter provides the same interface as TestExecutor but uses the refactored services
@@ -124,59 +190,75 @@ async def create_test_run(
 async def get_test_runs(
     skip: int = 0,
     limit: int = 100,
-    db: Session = Depends(get_db)
+    summary: bool = Query(
+        True,
+        description="Lightweight list: step status/counts only (recommended for history)",
+    ),
+    db: Session = Depends(get_db),
 ):
     """Get list of test runs"""
     try:
-        test_runs = db.query(TestRun).order_by(TestRun.created_at.desc()).offset(skip).limit(limit).all()
-        
-        response = []
-        for test_run in test_runs:
-            steps = db.query(TestStep).filter(TestStep.test_run_id == test_run.id).order_by(TestStep.step_number).all()
-            step_responses = [
-                TestStepResponse(
-                    id=step.id,
-                    step_number=step.step_number,
-                    action=step.action,
-                    description=step.description,
-                    selector=step.selector,
-                    value=step.value,
-                    url=step.url,  # URL for goto/navigation actions
-                    expected_result=step.expected_result,
-                    actual_result=step.actual_result,
-                    status=step.status,
-                    error_message=step.error_message,
-                    execution_time_ms=step.execution_time_ms,
-                    executed_at=step.executed_at,
-                    # Selenium-specific fields
-                    selenium_code=step.selenium_code,
-                    language=step.language,
-                    framework=step.framework,
-                    browser_type=step.browser_type,
+        test_runs = (
+            db.query(TestRun)
+            .order_by(TestRun.created_at.desc())
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
+        if not test_runs:
+            return []
+
+        run_ids = [tr.id for tr in test_runs]
+        steps_by_run: dict[int, list[TestStepResponse]] = defaultdict(list)
+
+        if summary:
+            all_steps = (
+                db.query(TestStep)
+                .filter(TestStep.test_run_id.in_(run_ids))
+                .options(
+                    load_only(
+                        TestStep.id,
+                        TestStep.test_run_id,
+                        TestStep.step_number,
+                        TestStep.action,
+                        TestStep.status,
+                        TestStep.execution_time_ms,
+                    )
                 )
-                for step in steps
-            ]
-            
-            response.append(
-                TestRunResponse(
-                    id=test_run.id,
-                    target_url=test_run.target_url,
-                    natural_language_prompt=test_run.natural_language_prompt,
-                    structured_steps=test_run.structured_steps,
-                    status=test_run.status,
-                    created_at=test_run.created_at,
-                    started_at=test_run.started_at,
-                    completed_at=test_run.completed_at,
-                    error_message=test_run.error_message,
-                    steps=step_responses,
-                    automation_framework=test_run.automation_framework,
-                    browser_type=test_run.browser_type,
-                    test_source=test_run.test_source,
-                    uploaded_test_file_id=test_run.uploaded_test_file_id,
-                )
+                .order_by(TestStep.test_run_id, TestStep.step_number)
+                .all()
             )
-        
-        return response
+            for step in all_steps:
+                steps_by_run[step.test_run_id].append(step_to_list_response(step))
+        else:
+            for test_run in test_runs:
+                steps = (
+                    db.query(TestStep)
+                    .filter(TestStep.test_run_id == test_run.id)
+                    .order_by(TestStep.step_number)
+                    .all()
+                )
+                steps_by_run[test_run.id] = [step_to_response(s) for s in steps]
+
+        return [
+            TestRunResponse(
+                id=test_run.id,
+                target_url=test_run.target_url,
+                natural_language_prompt=test_run.natural_language_prompt,
+                structured_steps=test_run.structured_steps,
+                status=test_run.status,
+                created_at=test_run.created_at,
+                started_at=test_run.started_at,
+                completed_at=test_run.completed_at,
+                error_message=test_run.error_message,
+                steps=steps_by_run.get(test_run.id, []),
+                automation_framework=test_run.automation_framework,
+                browser_type=test_run.browser_type,
+                test_source=test_run.test_source,
+                uploaded_test_file_id=test_run.uploaded_test_file_id,
+            )
+            for test_run in test_runs
+        ]
         
     except Exception as e:
         logger.error(f"Failed to get test runs: {e}")
@@ -600,11 +682,8 @@ async def delete_test_run(
         # Check if test is currently running
         if test_run.status == "running":
             raise HTTPException(status_code=400, detail="Cannot delete running test. Cancel it first.")
-        
-        db.delete(test_run)
-        db.commit()
-        
-        logger.info(f"Deleted test run {test_run_id}")
+
+        delete_test_run_cascade(db, test_run_id)
         return {"message": "Test run deleted successfully", "test_run_id": test_run_id}
         
     except HTTPException:
@@ -1010,36 +1089,33 @@ async def delete_test_step(
 
         # Match frontend semantics: grouped steps only renumber within the same group;
         # ungrouped (null/empty) only renumber other ungrouped steps.
+        renumber_filters = [
+            TestStep.test_run_id == test_run_id,
+            TestStep.step_number > deleted_step_number,
+        ]
         if grouped:
-            siblings = (
-                db.query(TestStep)
-                .filter(
-                    TestStep.test_run_id == test_run_id,
-                    TestStep.test_case_group == raw_group,
-                    TestStep.step_number > deleted_step_number,
-                )
-                .all()
-            )
+            renumber_filters.append(TestStep.test_case_group == raw_group)
         else:
-            siblings = (
-                db.query(TestStep)
-                .filter(
-                    TestStep.test_run_id == test_run_id,
-                    or_(
-                        TestStep.test_case_group.is_(None),
-                        TestStep.test_case_group == "",
-                    ),
-                    TestStep.step_number > deleted_step_number,
+            renumber_filters.append(
+                or_(
+                    TestStep.test_case_group.is_(None),
+                    TestStep.test_case_group == "",
                 )
-                .all()
             )
 
-        for s in siblings:
-            s.step_number -= 1
+        db.execute(
+            update(TestStep)
+            .where(*renumber_filters)
+            .values(step_number=TestStep.step_number - 1)
+        )
 
         db.commit()
-        
-        return {"message": "Test step deleted successfully"}
+
+        step_responses = fetch_step_responses(db, test_run_id)
+        return {
+            "message": "Test step deleted successfully",
+            "steps": step_responses,
+        }
         
     except HTTPException:
         raise

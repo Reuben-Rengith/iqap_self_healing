@@ -227,6 +227,137 @@ class TestTestRunsEndpoints:
         get_response = client.get(f"/api/test-runs/{test_run_id}")
         assert get_response.status_code == 404
 
+    def test_delete_test_run_with_rca_and_screenshot(self):
+        """Bulk delete must remove runs with RCA insights and screenshots without ORM load."""
+        payload = {
+            "target_url": "https://example.com",
+            "natural_language_prompt": "Test",
+            "automation_framework": "playwright",
+            "browser_type": "chromium",
+            "test_source": "prompt",
+            "enable_visual_regression": False,
+        }
+        create_response = client.post("/api/test-runs", json=payload)
+        test_run_id = create_response.json()["id"]
+
+        db = TestingSessionLocal()
+        try:
+            step = TestStep(
+                test_run_id=test_run_id,
+                step_number=1,
+                action="click",
+                description="Step 1",
+                status="failed",
+            )
+            db.add(step)
+            db.flush()
+            db.add(
+                Screenshot(
+                    test_run_id=test_run_id,
+                    test_step_id=step.id,
+                    base64_data=b"x" * 1024,
+                    capture_type="step",
+                )
+            )
+            rca = RootCauseAnalysis(test_run_id=test_run_id, status="completed")
+            db.add(rca)
+            db.flush()
+            db.add(
+                RCAInsight(
+                    rca_id=rca.id,
+                    insight_type="root_cause",
+                    title="Failure",
+                    description="Step failed",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        response = client.delete(f"/api/test-runs/{test_run_id}")
+        assert response.status_code == 200
+        assert client.get(f"/api/test-runs/{test_run_id}").status_code == 404
+
+    def test_delete_test_run_with_rca_insights(self):
+        """Deleting a test run must cascade-delete RCA insights (not null rca_id)."""
+        payload = {
+            "target_url": "https://example.com",
+            "natural_language_prompt": "Test",
+            "automation_framework": "playwright",
+            "browser_type": "chromium",
+            "test_source": "prompt",
+            "enable_visual_regression": False,
+        }
+        create_response = client.post("/api/test-runs", json=payload)
+        test_run_id = create_response.json()["id"]
+
+        db = TestingSessionLocal()
+        try:
+            rca = RootCauseAnalysis(test_run_id=test_run_id, status="completed")
+            db.add(rca)
+            db.flush()
+            db.add(
+                RCAInsight(
+                    rca_id=rca.id,
+                    insight_type="root_cause",
+                    title="Missing element",
+                    description="Element not found on page",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        response = client.delete(f"/api/test-runs/{test_run_id}")
+        assert response.status_code == 200
+
+        db = TestingSessionLocal()
+        try:
+            assert db.query(RootCauseAnalysis).filter(
+                RootCauseAnalysis.test_run_id == test_run_id
+            ).count() == 0
+            assert db.query(RCAInsight).count() == 0
+        finally:
+            db.close()
+
+    def test_delete_test_step_returns_renumbered_steps(self):
+        """Deleting a step renumbers siblings and returns updated steps in one response."""
+        payload = {
+            "target_url": "https://example.com",
+            "natural_language_prompt": "Test",
+            "automation_framework": "playwright",
+            "browser_type": "chromium",
+            "test_source": "prompt",
+            "enable_visual_regression": False,
+        }
+        create_response = client.post("/api/test-runs", json=payload)
+        test_run_id = create_response.json()["id"]
+
+        db = TestingSessionLocal()
+        step_ids = []
+        try:
+            for i in range(1, 4):
+                step = TestStep(
+                    test_run_id=test_run_id,
+                    step_number=i,
+                    action="click",
+                    description=f"Step {i}",
+                    status="pending",
+                )
+                db.add(step)
+                db.flush()
+                step_ids.append(step.id)
+            db.commit()
+        finally:
+            db.close()
+
+        response = client.delete(f"/api/test-runs/{test_run_id}/steps/{step_ids[1]}")
+        assert response.status_code == 200
+        data = response.json()
+        assert "steps" in data
+        assert len(data["steps"]) == 2
+        assert [s["step_number"] for s in data["steps"]] == [1, 2]
+
 
 class TestTestSuitesEndpoints:
     """Test test suites API endpoints"""

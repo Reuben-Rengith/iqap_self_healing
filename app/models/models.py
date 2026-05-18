@@ -367,6 +367,7 @@ class RootCauseAnalysis(Base):
     test_run = relationship("TestRun", back_populates="root_cause_analyses")
     test_step = relationship("TestStep", backref="root_cause_analyses")
     evidence_items = relationship("RCAEvidence", back_populates="rca", cascade="all, delete-orphan")
+    insights = relationship("RCAInsight", back_populates="rca", cascade="all, delete-orphan")
 
 class RCAEvidence(Base):
     """Evidence collected for Root Cause Analysis"""
@@ -422,7 +423,7 @@ class RCAInsight(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
     # Relationships
-    rca = relationship("RootCauseAnalysis", backref="insights")
+    rca = relationship("RootCauseAnalysis", back_populates="insights")
 
 class ApiSession(Base):
     """API Testing Session - collection of API requests captured or imported"""
