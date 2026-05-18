@@ -25,6 +25,14 @@ logger = logging.getLogger(__name__)
 # picks similar-looking but incorrect selectors.
 # =============================================================================
 
+# Modeling page: dismiss any in-app banner that follows SAP's *-banner-cancel naming.
+# Covers python-executor-version, function-layout, and future banners without code changes.
+MODELING_PAGE_BANNER_CANCEL_SELECTOR = "[data-test-id$='-banner-cancel']"
+
+# Explicit selectors kept for targeted overrides / documentation
+PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR = "[data-test-id='python-executor-version-banner-cancel']"
+FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR = "[data-test-id='function-layout-banner-cancel']"
+
 NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     # Inspector/Properties Panel - multiple natural language variations
     "inspector panel button": "[data-test-id='inspector-expand-button']",
@@ -174,34 +182,50 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     # ==========================================================================
     # BANNER/NOTIFICATION CLOSE BUTTONS
     # ==========================================================================
-    # There are TWO different banners in the app - users must specify which one:
+    # Three banner types in the app:
     #
-    # 1. SAP Help4 Info Bar (orange banner after login)
-    #    - Selector: .help4-control-infobar button.help4-close
-    #    - Keywords: "info bar", "orange banner", "help banner", "login banner"
+    # 1. SAP Help4 Info Bar (orange, after login)
+    #    - .help4-control-infobar button.help4-close
     #
-    # 2. Function Layout Banner (blue/gray banner in modeling page)
-    #    - Selector: [data-test-id='function-layout-banner-cancel']
-    #    - Keywords: "function banner", "modeling banner", "layout banner", "announcement bar/banner", "blue banner"
+    # 2. Python executor version banner (blue info, modeling page)
+    #    - [data-test-id='python-executor-version-banner-cancel']
+    #    - Text: "Remote Function Adapter Python implementation..."
+    #
+    # 3. Function layout banner (blue/gray, modeling page)
+    #    - [data-test-id='function-layout-banner-cancel']
+    #    - Text: "Input, Signature, Checks will be moved..."
+    #
+    # Generic "announcement banner" on modeling → MODELING_PAGE_BANNER_CANCEL_SELECTOR
     # ==========================================================================
     
-    # Function Layout Banner (Modeling page - blue/gray announcement banner)
-    "function layout banner": "[data-test-id='function-layout-banner-cancel']",
-    "function banner": "[data-test-id='function-layout-banner-cancel']",
-    "layout banner": "[data-test-id='function-layout-banner-cancel']",
-    "modeling banner": "[data-test-id='function-layout-banner-cancel']",
-    "modeling page banner": "[data-test-id='function-layout-banner-cancel']",
-    "blue banner": "[data-test-id='function-layout-banner-cancel']",
-    "announcement banner": "[data-test-id='function-layout-banner-cancel']",
-    # Users often say "bar" instead of "banner" — must still map to layout cancel
-    "close announcement bar": "[data-test-id='function-layout-banner-cancel']",
-    "announcement bar": "[data-test-id='function-layout-banner-cancel']",
-    "close function banner": "[data-test-id='function-layout-banner-cancel']",
-    "close modeling banner": "[data-test-id='function-layout-banner-cancel']",
-    "close layout banner": "[data-test-id='function-layout-banner-cancel']",
-    "close announcement banner": "[data-test-id='function-layout-banner-cancel']",
-    "dismiss modeling banner": "[data-test-id='function-layout-banner-cancel']",
-    "dismiss function banner": "[data-test-id='function-layout-banner-cancel']",
+    # Python executor version banner (modeling page - blue info banner)
+    "python executor banner": PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR,
+    "python executor version banner": PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR,
+    "remote function adapter": PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR,
+    "python banner": PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR,
+    "close python banner": PYTHON_EXECUTOR_BANNER_CANCEL_SELECTOR,
+    
+    # Function Layout Banner (specific wording — the older "announcement" about layout changes)
+    "function layout banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "function banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "layout banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "close function banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "close layout banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "dismiss function banner": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    "input, signature, checks": FUNCTION_LAYOUT_BANNER_CANCEL_SELECTOR,
+    
+    # Modeling page — generic announcement / blue banner (try all known cancel buttons)
+    "modeling banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "modeling page banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "close modeling banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "dismiss modeling banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "blue banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "announcement banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "close announcement bar": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "announcement bar": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "close announcement banner": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "close announcement bar if any": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
+    "close announcement banner if present": MODELING_PAGE_BANNER_CANCEL_SELECTOR,
     
     # SAP Help4 Info Bar (Login page - orange banner)
     "info bar": ".help4-control-infobar button.help4-close",

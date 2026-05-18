@@ -590,7 +590,7 @@ Always scope selectors with the dialog's data-test-id to avoid confusion!
 🚨 DIALOG SUBMIT - After filling ALL dialog fields, click [data-test-id="submit-btn"] to submit!
 NEVER use [data-test-id="add-dropdown"] or [title="Add"] after filling dialog fields - those are TOOLBAR buttons!
 
-SPECIAL: BANNERS - THERE ARE TWO DIFFERENT BANNER TYPES (CRITICAL!):
+SPECIAL: BANNERS - THREE BANNER TYPES (CRITICAL!):
 
 🟠 BANNER TYPE 1: SAP Help4 Info Bar (ORANGE banner - appears after LOGIN):
 - Keywords: "info bar", "orange banner", "help banner", "login banner"
@@ -598,18 +598,28 @@ SPECIAL: BANNERS - THERE ARE TWO DIFFERENT BANNER TYPES (CRITICAL!):
   → {{"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close", "description": "Close info bar if present"}}
 - This is the ORANGE banner that appears after login with "We made updates..." text
 
-🔵 BANNER TYPE 2: Function Layout Banner (BLUE/GRAY banner - appears in MODELING page):
-- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner", "announcement bar", "blue banner"
-- "Close function banner" / "close modeling banner" / "close announcement banner" / "close announcement bar" / "close layout banner" / "close announcement bar if any"
+🔵 BANNER TYPE 2: Python Executor Version Banner (BLUE info banner - MODELING page):
+- Text: "Your administrator activated the new Remote Function Adapter Python implementation..."
+- Keywords: "python banner", "python executor", "remote function adapter", "announcement banner"
+- Selector: [data-test-id='python-executor-version-banner-cancel']
+- "Close announcement banner if present" / "close announcement bar if any" (on modeling page) →
+  → {{"action": "click_if_present", "selector": "[data-test-id$='-banner-cancel']", "description": "Close announcement banner if present"}}
+  (matches python-executor, function-layout, and any future SAP banner with *-banner-cancel)
+
+🔵 BANNER TYPE 3: Function Layout Banner (BLUE/GRAY banner - MODELING page):
+- Text: "Input, Signature, Checks will be moved to Properties panel..."
+- Keywords: "function banner", "layout banner", "function layout banner"
+- Selector: [data-test-id='function-layout-banner-cancel']
+- "Close function banner" / "close layout banner" →
   → {{"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function layout banner if present"}}
-- This is the BLUE/GRAY banner about "Input, Signature, Checks will be moved to Properties panel..."
 
 IMPORTANT: Use the CORRECT banner type based on context:
-- After LOGIN → use "close info bar" or "close orange banner" → .help4-control-infobar button.help4-close
-- After MODELING page opens → use "close modeling banner" or "close function banner" → [data-test-id='function-layout-banner-cancel']
+- After LOGIN → .help4-control-infobar button.help4-close
+- After MODELING → for generic "announcement banner" use BOTH cancel selectors (comma-separated OR list above)
+- NEVER use [data-test-id='function-layout-banner-cancel'] alone for generic "announcement banner" — the Python executor banner uses python-executor-version-banner-cancel!
 
 WRONG: Generic "close banner" - this is AMBIGUOUS!
-RIGHT: "Close info bar" (for orange login banner) OR "Close modeling banner" (for blue modeling page banner)
+RIGHT: "Close info bar" (login) OR comma-separated modeling cancel selectors (modeling announcement)
 
 🔔 NOTIFICATION ICON (bell in header - COMPLETELY DIFFERENT!):
 - NEVER use [data-test-id='notifications-btn'] for banners - that's the NOTIFICATION ICON (bell) in the header!
@@ -1278,25 +1288,22 @@ NEVER combine multiple selections into one step! Each column/field gets its own 
 
 **NATURAL LANGUAGE UNDERSTANDING:**
 
-**BANNERS - TWO DIFFERENT TYPES - CRITICAL DIFFERENCE:**
+**BANNERS - THREE TYPES - CRITICAL DIFFERENCE:**
 
 🟠 BANNER TYPE 1: SAP Help4 Info Bar (ORANGE banner after LOGIN):
-- This is the orange banner that says "We made updates..." 
-- Appears TEMPORARILY after login
-- Keywords: "info bar", "orange banner", "help banner", "login banner"
-- Use action: click_if_present (NOT regular click!)
 - Selector: .help4-control-infobar button.help4-close
-- "close info bar" / "close orange banner" / "close help banner" → 
-  {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close", "description": "Close info bar if present"}
+- {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close", "description": "Close info bar if present"}
 
-🔵 BANNER TYPE 2: Function Layout Banner (BLUE/GRAY banner in MODELING page):
-- This is the blue/gray banner about "Input, Signature, Checks will be moved to Properties panel..."
-- Appears in the modeling/environment page
-- Keywords: "function banner", "modeling banner", "layout banner", "announcement banner", "announcement bar"
-- Use action: click_if_present (NOT regular click!)
+🔵 BANNER TYPE 2: Python Executor Version Banner (MODELING page):
+- Text: "Remote Function Adapter Python implementation..."
+- Selector: [data-test-id='python-executor-version-banner-cancel']
+
+🔵 BANNER TYPE 3: Function Layout Banner (MODELING page):
+- Text: "Input, Signature, Checks will be moved..."
 - Selector: [data-test-id='function-layout-banner-cancel']
-- "close function banner" / "close modeling banner" / "close announcement banner" / "close announcement bar" / "close announcement bar if any" → 
-  {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function layout banner if present"}
+
+For generic "close announcement banner if present" on modeling page, use wildcard (dismisses all stacked *-banner-cancel):
+{"action": "click_if_present", "selector": "[data-test-id$='-banner-cancel']", "description": "Close announcement banner if present"}
 
 Use the CORRECT banner type based on CONTEXT (login vs modeling page)!
 
@@ -1437,7 +1444,7 @@ For optional elements that may or may not appear, use the click_if_present actio
 - This action WILL NOT FAIL if element is not found - it will be skipped gracefully
 - "If info bar appears, close it" → {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close", "description": "Close info bar if present"}
 - "Close function banner if present" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close function banner if present"}
-- "Close announcement bar if any" / "Close announcement bar if present" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']", "description": "Close announcement bar if present"}
+- "Close announcement bar if any" / "Close announcement banner if present" → {"action": "click_if_present", "selector": "[data-test-id$='-banner-cancel']", "description": "Close announcement banner if present"}
 - "If cookie banner shows, dismiss it" → {"action": "click_if_present", "selector": ".cookie-banner .close", "description": "Dismiss cookie banner if shown"}
 - NEVER use regular "click" for conditional elements - the test will FAIL if element is missing!
 - ALWAYS use "click_if_present" when user says "if X appears" or "close X if present"
@@ -1717,7 +1724,9 @@ SMART FALLBACK SELECTORS - check in this order:
 
 **BANNERS vs NOTIFICATION ICON (CRITICAL!):**
 - 🟠 INFO BAR (orange banner after login): "close info bar" / "close orange banner" → {"action": "click_if_present", "selector": ".help4-control-infobar button.help4-close"}
-- 🔵 FUNCTION BANNER (blue/gray banner in modeling): "close function banner" / "close modeling banner" / "close announcement bar" / "close announcement bar if any" → {"action": "click_if_present", "selector": "[data-test-id='function-layout-banner-cancel']"}
+- 🔵 MODELING BANNERS: "close announcement banner if present" → {"action": "click_if_present", "selector": "[data-test-id$='-banner-cancel']"}
+- 🔵 PYTHON EXECUTOR BANNER: [data-test-id='python-executor-version-banner-cancel'] (Remote Function Adapter Python text)
+- 🔵 FUNCTION LAYOUT BANNER: [data-test-id='function-layout-banner-cancel'] (Input/Signature/Checks moved text)
 - 🔔 NOTIFICATION ICON (bell in header): "open notifications" → {"action": "click", "selector": "[data-test-id='notifications-btn']"}
 - These are THREE DIFFERENT elements! Use correct keywords to get correct selector!
 

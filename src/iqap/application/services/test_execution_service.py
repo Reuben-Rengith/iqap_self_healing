@@ -644,6 +644,24 @@ class TestExecutionService:
                         step["timeout"] = 1000
                         logger.info(f"EXECUTION FIX: Converted 'wait' (no selector) → 'wait_time' (timeout=1000ms)")
                 
+                # EXECUTION FIX: Optional banner dismiss — correct selector + fast timeout
+                if action == "click_if_present" and description:
+                    from src.iqap.infrastructure.ai.providers.base_provider import (
+                        apply_natural_language_selector_override,
+                    )
+                    current_sel = selector or ""
+                    fixed_sel = apply_natural_language_selector_override(description, current_sel)
+                    if fixed_sel != current_sel:
+                        step["selector"] = fixed_sel
+                        selector = fixed_sel
+                        logger.info(
+                            f"BANNER SELECTOR FIX: '{current_sel}' → '{fixed_sel}' "
+                            f"for '{description}'"
+                        )
+                    # DB default timeout (30000ms) makes optional steps wait ~1 minute
+                    if step.get("timeout"):
+                        step.pop("timeout", None)
+                
                 logger.info(f"Step {i+1}/{len(steps)}: {action}")
                 
                 # Send step start log
