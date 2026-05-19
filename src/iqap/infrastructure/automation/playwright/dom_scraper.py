@@ -513,6 +513,23 @@ class DOMScraper:
                 // SAP Help4 and similar notification bars that appear after page load
                 elements.infoBars = [];
                 
+                // In-app banners with data-test-id dismiss controls (modeling page)
+                document.querySelectorAll('[data-test-id$="-banner-cancel"]').forEach(cancelEl => {
+                    const testId = cancelEl.getAttribute('data-test-id');
+                    if (!testId || !cancelEl.offsetParent) return;
+                    const container = cancelEl.closest('[class*="jss"]') || cancelEl.parentElement?.parentElement;
+                    const text = container ? (container.textContent?.trim().substring(0, 100) || '') : '';
+                    elements.infoBars.push({
+                        tag: cancelEl.tagName.toLowerCase(),
+                        text: text.substring(0, 80),
+                        isVisible: true,
+                        hasCloseButton: true,
+                        containerSelector: null,
+                        closeButtonSelector: `[data-test-id='${testId}']`,
+                        className: cancelEl.className || null
+                    });
+                });
+                
                 // Look for SAP Help4 info bars specifically
                 document.querySelectorAll('.help4-control-infobar, [class*="infobar"], [class*="info-bar"], [class*="notification-bar"], [class*="announcement"], .alert:not(.alert-danger):not(.alert-error)').forEach(elem => {
                     const text = elem.textContent?.trim().substring(0, 100) || '';

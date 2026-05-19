@@ -3,7 +3,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Body, Request, Query
 from sqlalchemy import or_, update
 from sqlalchemy.orm import Session, load_only
-from typing import List, Dict
+from typing import List, Dict, Optional
 from pydantic import BaseModel
 import logging
 import json
@@ -194,17 +194,18 @@ async def get_test_runs(
         True,
         description="Lightweight list: step status/counts only (recommended for history)",
     ),
+    status: Optional[str] = Query(
+        None,
+        description="Filter by status (e.g. running) for lightweight polling",
+    ),
     db: Session = Depends(get_db),
 ):
     """Get list of test runs"""
     try:
-        test_runs = (
-            db.query(TestRun)
-            .order_by(TestRun.created_at.desc())
-            .offset(skip)
-            .limit(limit)
-            .all()
-        )
+        query = db.query(TestRun).order_by(TestRun.created_at.desc())
+        if status:
+            query = query.filter(TestRun.status == status)
+        test_runs = query.offset(skip).limit(limit).all()
         if not test_runs:
             return []
 
@@ -245,7 +246,7 @@ async def get_test_runs(
                 id=test_run.id,
                 target_url=test_run.target_url,
                 natural_language_prompt=test_run.natural_language_prompt,
-                structured_steps=test_run.structured_steps,
+                structured_steps=None if summary else test_run.structured_steps,
                 status=test_run.status,
                 created_at=test_run.created_at,
                 started_at=test_run.started_at,
