@@ -3,6 +3,7 @@ Input Actions
 
 Keyboard and text input actions: type, clear, press_key, key combinations.
 """
+import re
 import time
 import logging
 from typing import Any
@@ -413,19 +414,61 @@ class TypeAction(IBrowserAction):
                     selector = dialog_selector
                     element_is_inside_dialog = True
                 else:
-                    # Element NOT found inside dialog - likely targeting the wrong element
+                    # Element NOT found inside dialog — try value-based AG-Grid row input
                     description = str(kwargs.get('description', '')).lower()
-                    dialog_field_hints = ['environment', 'version', 'description', 'name', 'id field',
-                                          'dialog', 'form', 'modal', 'popup', 'enter', 'input', 'field']
-                    if any(hint in description for hint in dialog_field_hints):
-                        error_msg = f"VALIDATION FAILED: Element '{selector}' not found inside the open dialog"
-                        error_msg += f"\n   Description suggests a dialog field: '{kwargs.get('description', '')}'"
-                        error_msg += f"\n   The dialog is open but the selector targets an element outside it"
-                        logger.error(error_msg)
-                        return ActionResult.failure_result(
-                            message=error_msg,
-                            execution_time_ms=int((time.time() - start_time) * 1000)
+                    step_value = str(kwargs.get('value', '')).strip().upper()
+                    # Only remap when an ag-grid input actually exists in the open dialog
+                    if (
+                        "field-input" in selector
+                        and step_value
+                        and re.fullmatch(r"[A-Z][A-Z0-9_]*", step_value)
+                    ):
+                        ag_grid_sel = (
+                            f'[data-test-id="ag-grid-row-form-{step_value}"]'
                         )
+                        dialog_ag_sel = self._find_element_in_visible_dialog(
+                            page, ag_grid_sel
+                        )
+                        if dialog_ag_sel != ag_grid_sel:
+                            logger.info(
+                                f"   AG-GRID VALUE FIX: field-input → {dialog_ag_sel} "
+                                f"(field code {step_value})"
+                            )
+                            selector = dialog_ag_sel
+                            element_is_inside_dialog = True
+                    # Inspector panel fields live outside MUI dialogs — keep global selector
+                    if not element_is_inside_dialog:
+                        if page.locator(selector).count() > 0:
+                            logger.info(
+                                f"   Using global selector (not inside dialog): {selector}"
+                            )
+                        else:
+                            dialog_field_hints = [
+                                'environment', 'version', 'description', 'id field',
+                                'dialog', 'form', 'modal', 'popup', 'enter', 'input',
+                            ]
+                            if any(
+                                hint in description for hint in dialog_field_hints
+                            ):
+                                error_msg = (
+                                    f"VALIDATION FAILED: Element '{selector}' "
+                                    f"not found inside the open dialog"
+                                )
+                                error_msg += (
+                                    f"\n   Description suggests a dialog field: "
+                                    f"'{kwargs.get('description', '')}'"
+                                )
+                                error_msg += (
+                                    "\n   The dialog is open but the selector "
+                                    "targets an element outside it"
+                                )
+                                logger.error(error_msg)
+                                return ActionResult.failure_result(
+                                    message=error_msg,
+                                    execution_time_ms=int(
+                                        (time.time() - start_time) * 1000
+                                    ),
+                                )
             
             # Pre-type: ensure element is scrolled into view first (like ClickAction does)
             # This is critical for elements in scrollable tables that may be out of the viewport

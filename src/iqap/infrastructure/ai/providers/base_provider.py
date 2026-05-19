@@ -6,7 +6,7 @@ Contains shared logic for all LLM providers.
 import json
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from abc import abstractmethod
 
 from ..interfaces import ILLMProvider, LLMResponse
@@ -59,10 +59,8 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     "product input": "[data-test-id='ag-grid-row-form-CH_PROD']",
     "product name field": "[data-test-id='ag-grid-row-form-CH_PROD']",
     "in product field": "[data-test-id='ag-grid-row-form-CH_PROD']",
-    "name field": "[data-test-id='ag-grid-row-form-CH_PROD']",
-    "name input": "[data-test-id='ag-grid-row-form-CH_PROD']",
-    "in name field": "[data-test-id='ag-grid-row-form-CH_PROD']",
-    "enter name": "[data-test-id='ag-grid-row-form-CH_PROD']",
+    # NOTE: Generic "name field" is NOT listed here — it maps to inspector field-input.
+    # AG-Grid Manage Data dialogs use product/price/currency-specific phrases only.
     "price field": "[data-test-id='ag-grid-row-form-KF_PRICE']",
     "price input": "[data-test-id='ag-grid-row-form-KF_PRICE']",
     "in price field": "[data-test-id='ag-grid-row-form-KF_PRICE']",
@@ -128,14 +126,17 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     # ==========================================================================
     # INSPECTOR PANEL NAME/ID FIELD (for characteristic/field naming)
     # ==========================================================================
-    # Name/ID field - ALWAYS maps to field-input
-    "in the name field": "[data-test-id='field-input']",
-    "in name field": "[data-test-id='field-input']",
-    "the name field": "[data-test-id='field-input']",
     "name field": "[data-test-id='field-input']",
-    "in name": "[data-test-id='field-input']",
+    "name input": "[data-test-id='field-input']",
+    "in name field": "[data-test-id='field-input']",
+    "in the name field": "[data-test-id='field-input']",
+    "enter name": "[data-test-id='field-input']",
+    "in the name field in inspector": "[data-test-id='field-input']",
+    "name field in inspector": "[data-test-id='field-input']",
+    "in the name field in the inspector": "[data-test-id='field-input']",
     "technical name": "[data-test-id='field-input']",
     "field name": "[data-test-id='field-input']",
+    "characteristic name": "[data-test-id='field-input']",
     "id field": "[data-test-id='field-input']",
     
     # Description field - maps to inspector-description-input
@@ -305,6 +306,15 @@ def _description_refers_to_dialog_field(description: str) -> bool:
         "version field",
         "in the version",
         "in version",
+        # AG-Grid Manage Data add-row popup (Product Table) — UI phrases only
+        "product code field",
+        "product name field",
+        "product field",
+        "price field",
+        "currency field",
+        "ag-grid-row-form",
+        "manage data",
+        "product table",
     ]
     if any(kw in desc_lower for kw in dialog_field_keywords):
         return True
@@ -314,11 +324,75 @@ def _description_refers_to_dialog_field(description: str) -> bool:
         "modal",
         "form field",
         "submit the form",
+        "row option",
+        "save'",
+        "save in",
     ]
     return any(kw in desc_lower for kw in dialog_context_keywords)
 
 
-def apply_natural_language_selector_override(description: str, current_selector: str) -> str:
+def _is_ag_grid_row_dialog_context(description: str) -> bool:
+    """Manage Data add-row popup: name/price/currency use ag-grid-row-form-* selectors."""
+    if not description:
+        return False
+    desc_lower = description.lower()
+    # UI/context phrases only — do NOT include field codes (CH_PCODE, CH_PROD, etc.)
+    # because modelling instructions use the same codes in inspector Name fields.
+    ag_grid_field_hints = [
+        "product code field",
+        "in product code field",
+        "enter product code",
+        "product name field",
+        "product field",
+        "in product field",
+        "price field",
+        "in price field",
+        "enter price",
+        "currency field",
+        "in currency field",
+        "enter currency",
+        "manage data",
+        "add row",
+        "row option",
+        "product table",
+        "ag-grid-row-form",
+        "p000",
+    ]
+    if any(h in desc_lower for h in ag_grid_field_hints):
+        return True
+    if any(h in desc_lower for h in ("popup", "dialog", "modal")) and any(
+        h in desc_lower for h in ("product", "price", "currency", "row")
+    ):
+        return True
+    return False
+
+
+def _is_ag_grid_selector_override(override_selector: str) -> bool:
+    return bool(override_selector and "ag-grid-row-form" in override_selector)
+
+
+def _ag_grid_selector_for_field_value(value: str) -> Optional[str]:
+    """Build ag-grid-row-form selector from a field code value (e.g. CH_PROD)."""
+    code = (value or "").strip().upper()
+    if re.fullmatch(r"[A-Z][A-Z0-9_]*", code):
+        return f"[data-test-id='ag-grid-row-form-{code}']"
+    return None
+
+
+def _ag_grid_selector_overrides() -> Dict[str, str]:
+    """Subset of overrides that target ag-grid-row-form-* (Add Row dialog only)."""
+    return {
+        k: v
+        for k, v in NATURAL_LANGUAGE_SELECTOR_OVERRIDES.items()
+        if "ag-grid-row-form" in v
+    }
+
+
+def apply_natural_language_selector_override(
+    description: str,
+    current_selector: str,
+    value: Optional[str] = None,
+) -> str:
     """
     Apply natural language selector override if the description matches a known pattern.
     
@@ -338,7 +412,34 @@ def apply_natural_language_selector_override(description: str, current_selector:
     """
     if not description:
         return current_selector
-    
+
+    ag_grid_context = _is_ag_grid_row_dialog_context(description)
+
+    # Modelling canvas inspector: "Type CH_* in Name field" always uses field-input
+    if (
+        current_selector
+        and "field-input" in current_selector
+        and not ag_grid_context
+    ):
+        desc_lower = description.lower()
+        if "name field" in desc_lower or "in name field" in desc_lower:
+            return current_selector
+
+    # AG-Grid row dialog only: map field-input + field code when UI context is explicit
+    if (
+        ag_grid_context
+        and value
+        and current_selector
+        and "field-input" in current_selector
+    ):
+        ag_sel = _ag_grid_selector_for_field_value(value)
+        if ag_sel:
+            logger.info(
+                f"AG-GRID VALUE FIX: field code '{value}' → '{ag_sel}' "
+                f"(was inspector field-input)"
+            )
+            return ag_sel
+
     # CRITICAL: Never override dialog form field selectors.
     # The LLM picks correct selectors like input[name='envId'] for dialog fields,
     # but generic overrides like "id field" → [data-test-id='field-input'] would
@@ -350,10 +451,36 @@ def apply_natural_language_selector_override(description: str, current_selector:
         return current_selector
     
     if _description_refers_to_dialog_field(description):
-        logger.debug(
-            f"SELECTOR PRESERVED: Description refers to dialog field - keeping '{current_selector}'"
-        )
-        return current_selector
+        # Wrong inspector selector while filling an AG-Grid row dialog — fix it
+        if ag_grid_context and current_selector and "field-input" in current_selector:
+            ag_grid_patterns = sorted(_ag_grid_selector_overrides().keys(), key=len, reverse=True)
+            desc_lower = description.lower()
+            for pattern in ag_grid_patterns:
+                if pattern in desc_lower:
+                    fixed = _ag_grid_selector_overrides()[pattern]
+                    logger.info(
+                        f"AG-GRID DIALOG FIX: '{pattern}' → '{fixed}' "
+                        f"(was inspector field-input)"
+                    )
+                    return fixed
+        elif not ag_grid_context:
+            logger.debug(
+                f"SELECTOR PRESERVED: Description refers to dialog field - keeping '{current_selector}'"
+            )
+            return current_selector
+
+    # AG-Grid add-row dialog: apply ag-grid mappings before generic inspector patterns
+    if ag_grid_context:
+        desc_lower = description.lower()
+        for pattern in sorted(_ag_grid_selector_overrides().keys(), key=len, reverse=True):
+            if pattern in desc_lower:
+                fixed = _ag_grid_selector_overrides()[pattern]
+                if current_selector != fixed:
+                    logger.info(
+                        f"AG-GRID OVERRIDE: '{pattern}' → '{fixed}' "
+                        f"(was '{current_selector}')"
+                    )
+                return fixed
     
     # FIX: Don't override if AI already picked a data-test-id selector
     # data-test-id is the BEST selector type (stable, reliable, test-specific)
@@ -375,6 +502,8 @@ def apply_natural_language_selector_override(description: str, current_selector:
         for pattern in sorted_patterns:
             if pattern in desc_lower:
                 correct_selector = NATURAL_LANGUAGE_SELECTOR_OVERRIDES[pattern]
+                if _is_ag_grid_selector_override(correct_selector) and not ag_grid_context:
+                    continue
                 # Only override if the new selector is also a data-test-id (same quality)
                 if 'data-test-id=' in correct_selector:
                     if current_selector != correct_selector:
@@ -401,6 +530,8 @@ def apply_natural_language_selector_override(description: str, current_selector:
     for pattern in sorted_patterns:
         if pattern in desc_lower:
             correct_selector = NATURAL_LANGUAGE_SELECTOR_OVERRIDES[pattern]
+            if _is_ag_grid_selector_override(correct_selector) and not ag_grid_context:
+                continue
             if current_selector != correct_selector:
                 logger.info(
                     f"SELECTOR OVERRIDE: '{pattern}' detected in description. "
@@ -673,7 +804,9 @@ class BaseLLMProvider(ILLMProvider):
                 continue
             
             # Apply the override
-            corrected_selector = apply_natural_language_selector_override(description, selector)
+            corrected_selector = apply_natural_language_selector_override(
+                description, selector, step.get("value")
+            )
             
             if corrected_selector != selector:
                 step["selector"] = corrected_selector
@@ -1517,7 +1650,9 @@ class BaseLLMProvider(ILLMProvider):
                 # This ensures correct selectors for known patterns like "inspector panel button"
                 if step.get("selector") and step.get("action") in ["click", "type"]:
                     description = step.get("description", "") or current_instruction or ""
-                    corrected_selector = apply_natural_language_selector_override(description, step["selector"])
+                    corrected_selector = apply_natural_language_selector_override(
+                        description, step["selector"], step.get("value")
+                    )
                     if corrected_selector != step["selector"]:
                         step["selector"] = corrected_selector
                 

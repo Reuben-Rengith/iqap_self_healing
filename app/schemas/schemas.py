@@ -271,7 +271,8 @@ class TestSuiteResponse(BaseModel):
     tags: List[str]
     target_url_pattern: Optional[str]
     natural_language_prompt: str
-    structured_steps: Optional[List[TestStepStructured]]
+    structured_steps: Optional[List[TestStepStructured]] = None
+    structured_step_count: Optional[int] = None
     is_public: bool
     created_by: Optional[str]
     usage_count: int

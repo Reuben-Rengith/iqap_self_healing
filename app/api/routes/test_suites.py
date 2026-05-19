@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 from typing import List, Optional
@@ -25,6 +25,30 @@ router = APIRouter()
 # Import shared services
 from app.api.routes.websocket import websocket_manager
 test_executor = TestExecutor(websocket_manager)
+
+
+def _suite_to_response(suite: TestSuite, *, include_steps: bool) -> TestSuiteResponse:
+    steps = suite.structured_steps or []
+    return TestSuiteResponse(
+        id=suite.id,
+        name=suite.name,
+        description=suite.description,
+        suite_type=suite.suite_type,
+        category=suite.category,
+        tags=suite.tags or [],
+        target_url_pattern=suite.target_url_pattern,
+        natural_language_prompt=suite.natural_language_prompt,
+        structured_steps=steps if include_steps else None,
+        structured_step_count=len(steps),
+        is_public=suite.is_public,
+        created_by=suite.created_by,
+        usage_count=suite.usage_count,
+        last_used_at=suite.last_used_at,
+        created_at=suite.created_at,
+        updated_at=suite.updated_at,
+        prerequisite_module_ids=suite.prerequisite_module_ids,
+        stop_on_failure=suite.stop_on_failure,
+    )
 
 
 def collect_prerequisite_steps_recursive(
@@ -142,25 +166,7 @@ async def create_test_suite(
         
         logger.info(f"Created test suite '{db_suite.name}' with ID {db_suite.id}, prerequisites: {suite_data.prerequisite_module_ids}")
         
-        return TestSuiteResponse(
-            id=db_suite.id,
-            name=db_suite.name,
-            description=db_suite.description,
-            suite_type=db_suite.suite_type,
-            category=db_suite.category,
-            tags=db_suite.tags or [],
-            target_url_pattern=db_suite.target_url_pattern,
-            natural_language_prompt=db_suite.natural_language_prompt,
-            structured_steps=db_suite.structured_steps,
-            is_public=db_suite.is_public,
-            created_by=db_suite.created_by,
-            usage_count=db_suite.usage_count,
-            last_used_at=db_suite.last_used_at,
-            created_at=db_suite.created_at,
-            updated_at=db_suite.updated_at,
-            prerequisite_module_ids=db_suite.prerequisite_module_ids,
-            stop_on_failure=db_suite.stop_on_failure
-        )
+        return _suite_to_response(db_suite, include_steps=True)
         
     except Exception as e:
         logger.error(f"Failed to create test suite: {e}")
@@ -174,6 +180,10 @@ async def get_test_suites(
     category: Optional[str] = None,
     search: Optional[str] = None,
     tags: Optional[str] = None,
+    include_steps: bool = Query(
+        False,
+        description="Include full structured_steps JSON (omit for list views)",
+    ),
     db: Session = Depends(get_db)
 ):
     """Get all test suites with optional filtering"""
@@ -206,28 +216,7 @@ async def get_test_suites(
                 query = query.filter(TestSuite.tags.contains([tag]))
         
         suites = query.order_by(TestSuite.updated_at.desc()).offset(skip).limit(limit).all()
-        
-        return [
-            TestSuiteResponse(
-                id=suite.id,
-                name=suite.name,
-                description=suite.description,
-                suite_type=suite.suite_type,
-                category=suite.category,
-                tags=suite.tags or [],
-                target_url_pattern=suite.target_url_pattern,
-                natural_language_prompt=suite.natural_language_prompt,
-                structured_steps=suite.structured_steps,
-                is_public=suite.is_public,
-                created_by=suite.created_by,
-                usage_count=suite.usage_count,
-                last_used_at=suite.last_used_at,
-                created_at=suite.created_at,
-                updated_at=suite.updated_at,
-                prerequisite_module_ids=suite.prerequisite_module_ids,
-                stop_on_failure=suite.stop_on_failure
-            ) for suite in suites
-        ]
+        return [_suite_to_response(suite, include_steps=include_steps) for suite in suites]
         
     except Exception as e:
         logger.error(f"Failed to get test suites: {e}")
@@ -251,19 +240,12 @@ async def get_suite_types():
 async def get_test_suite_tags(db: Session = Depends(get_db)):
     """Get all unique tags from test suites"""
     try:
-        # Get all test suites
-        suites = db.query(TestSuite).all()
-        
-        # Extract all tags from all suites
-        all_tags = set()
-        for suite in suites:
-            if suite.tags:
-                all_tags.update(suite.tags)
-        
-        # Convert to sorted list
-        tags_list = sorted(list(all_tags))
-        
-        return {"tags": tags_list}
+        tag_rows = db.query(TestSuite.tags).filter(TestSuite.tags.isnot(None)).all()
+        all_tags: set[str] = set()
+        for (tags,) in tag_rows:
+            if tags:
+                all_tags.update(tags)
+        return {"tags": sorted(all_tags)}
         
     except Exception as e:
         logger.error(f"Failed to get test suite tags: {e}")
@@ -273,19 +255,14 @@ async def get_test_suite_tags(db: Session = Depends(get_db)):
 async def get_test_suite_categories(db: Session = Depends(get_db)):
     """Get all unique categories from test suites"""
     try:
-        # Get all distinct categories from test suites
-        suites = db.query(TestSuite).all()
-        
-        # Extract all unique categories
-        categories = set()
-        for suite in suites:
-            if suite.category:
-                categories.add(suite.category)
-        
-        # Convert to sorted list
-        categories_list = sorted(list(categories))
-        
-        return {"categories": categories_list}
+        rows = (
+            db.query(TestSuite.category)
+            .filter(TestSuite.category.isnot(None))
+            .distinct()
+            .order_by(TestSuite.category)
+            .all()
+        )
+        return {"categories": [row[0] for row in rows if row[0]]}
         
     except Exception as e:
         logger.error(f"Failed to get test suite categories: {e}")
@@ -475,25 +452,7 @@ async def get_test_suite(
         if not suite:
             raise HTTPException(status_code=404, detail="Test suite not found")
         
-        return TestSuiteResponse(
-            id=suite.id,
-            name=suite.name,
-            description=suite.description,
-            suite_type=suite.suite_type,
-            category=suite.category,
-            tags=suite.tags or [],
-            target_url_pattern=suite.target_url_pattern,
-            natural_language_prompt=suite.natural_language_prompt,
-            structured_steps=suite.structured_steps,
-            is_public=suite.is_public,
-            created_by=suite.created_by,
-            usage_count=suite.usage_count,
-            last_used_at=suite.last_used_at,
-            created_at=suite.created_at,
-            updated_at=suite.updated_at,
-            prerequisite_module_ids=suite.prerequisite_module_ids,
-            stop_on_failure=suite.stop_on_failure
-        )
+        return _suite_to_response(suite, include_steps=True)
         
     except HTTPException:
         raise
@@ -533,25 +492,7 @@ async def update_test_suite(
         
         logger.info(f"Updated test suite {suite_id} with fields: {list(update_data.keys())}")
         
-        return TestSuiteResponse(
-            id=suite.id,
-            name=suite.name,
-            description=suite.description,
-            suite_type=suite.suite_type,
-            category=suite.category,
-            tags=suite.tags or [],
-            target_url_pattern=suite.target_url_pattern,
-            natural_language_prompt=suite.natural_language_prompt,
-            structured_steps=suite.structured_steps,
-            is_public=suite.is_public,
-            created_by=suite.created_by,
-            usage_count=suite.usage_count,
-            last_used_at=suite.last_used_at,
-            created_at=suite.created_at,
-            updated_at=suite.updated_at,
-            prerequisite_module_ids=suite.prerequisite_module_ids,
-            stop_on_failure=suite.stop_on_failure
-        )
+        return _suite_to_response(suite, include_steps=True)
         
     except HTTPException:
         raise

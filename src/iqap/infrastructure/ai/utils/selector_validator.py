@@ -297,12 +297,61 @@ def get_input_field_selector_for_context(context: str, page_elements: Dict[str, 
     """
     context_lower = context.lower()
     
-    # Define field mappings based on context keywords
+    # Define field mappings based on context keywords (order matters: specific first)
+    ag_grid_context = any(
+        kw in context_lower
+        for kw in (
+            "product code",
+            "product name",
+            "product field",
+            "price field",
+            "currency field",
+            "manage data",
+            "add row",
+            "row option",
+            "product table",
+            "ag-grid",
+            "p000",
+        )
+    )
+
     field_mappings = [
-        # Name field patterns
-        (["name field", "in name", "name input", "in the name"], "field-input"),
-        # Description field patterns  
-        (["description field", "in description", "description input", "in the description"], "inspector-description-input"),
+        # AG-Grid Manage Data add-row dialog (Product Table) — specific phrases only
+        (
+            ["product code field", "in product code field", "enter product code"],
+            "ag-grid-row-form-CH_PCODE",
+        ),
+        (
+            ["product name field", "product field", "in product field"],
+            "ag-grid-row-form-CH_PROD",
+        ),
+        (
+            ["price field", "in price field", "enter price"],
+            "ag-grid-row-form-KF_PRICE",
+        ),
+        (
+            ["currency field", "in currency field", "enter currency"],
+            "ag-grid-row-form-UN_CURR",
+        ),
+        # Inspector / modelling canvas name field (default for "name field")
+        (
+            [
+                "name field",
+                "in name field",
+                "in the name field",
+                "enter name",
+                "technical name",
+                "field name",
+                "characteristic name",
+                "inspector name",
+            ],
+            "field-input",
+        ),
+        # Description field patterns
+        (
+            ["description field", "in description", "description input", "in the description"],
+            "inspector-description-input",
+        ),
         # Search field patterns
         (["search", "search field", "search box"], "search-input"),
     ]
@@ -310,6 +359,10 @@ def get_input_field_selector_for_context(context: str, page_elements: Dict[str, 
     for patterns, test_id in field_mappings:
         for pattern in patterns:
             if pattern in context_lower:
+                if test_id.startswith("ag-grid-row-form") and not ag_grid_context:
+                    continue
+                if test_id == "field-input" and ag_grid_context:
+                    continue
                 selector = f"[data-test-id='{test_id}']"
                 
                 # Verify it exists in page elements if provided
