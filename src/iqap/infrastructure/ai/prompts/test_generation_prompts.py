@@ -454,7 +454,7 @@ RULES:
    - If you use a selector NOT in the list above, the test WILL FAIL
    - Example hallucinations to AVOID: [title="Zoom"], [title="Settings"], random IDs
    - If no matching element exists, use text-based selector: text="ButtonName"
-4. For canvas/diagram elements (Fields, Palette, Characteristic, etc.), use gojs_click, gojs_drag, gojs_scroll_palette, or gojs_scroll_canvas
+4. For canvas/diagram elements (Fields, Palette, Characteristic, etc.), use gojs_click, gojs_drag, gojs_scroll_palette, gojs_scroll_canvas, or gojs_clear_selection
 5. For scrolling within PALETTE (side panel) to find elements, use gojs_scroll_palette. For scrolling the MAIN CANVAS to find elements, use gojs_scroll_canvas.
 6. For regular UI elements (buttons, inputs, links), use click/type/etc.
 7. SKIP contextual/descriptive lines - lines like "In the Add Node dialog:" or "Within the form:" are NOT actions!
@@ -482,6 +482,8 @@ SELECTOR MATCHING:
 - "Scroll canvas to find 'X'" → {{"action": "gojs_scroll_canvas", "element_text": "X", "direction": "to_element", "description": "Scroll canvas to find X"}}
 - "Scroll to 'X' in canvas" → {{"action": "gojs_scroll_canvas", "element_text": "X", "direction": "to_element", "description": "Scroll canvas to find X"}}
 - "Scroll down in canvas" → {{"action": "gojs_scroll_canvas", "direction": "down", "description": "Scroll down in canvas"}}
+- "Clear canvas selection" / "Deselect all nodes" / "Deselect Fields" / "Click empty area in canvas" → {{"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}}
+- NEVER use gojs_click for deselect/clear/empty-area instructions - there is no node named "empty area"!
 - "Click Save button" → {{"action": "click", "selector": "[data-test-id='save-btn']", "description": "Click Save button"}}
 - "Type X in the Name field" → {{"action": "type", "selector": "[data-test-id='field-input']", "value": "X", "description": "Type X in Name field"}}
 - "Type X in the Description field" → {{"action": "type", "selector": "[data-test-id='inspector-description-input']", "value": "X", "description": "Type X in Description field"}}
@@ -1014,6 +1016,10 @@ Canvas Scroll: gojs_scroll_canvas - Scroll within MAIN CANVAS (diagram area) to 
   Use when user says "scroll to find X in canvas" or "scroll down to find X" (referring to main diagram)
   IMPORTANT: Palette contains toolbox items (Fields, Characteristic, etc). Canvas contains the actual diagram nodes!
   Directions: "to_element" (find and scroll to element), "down", "up"
+Clear Selection: gojs_clear_selection - Deselect all nodes on the main canvas (NOT gojs_click!)
+  FORMAT: {"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}
+  Use for: "deselect", "clear selection", "click empty area in canvas", "unselect Fields", cleanup before palette drag
+  WRONG: {"action": "gojs_click", "node_identifier": "empty area"} ← WILL FAIL - no such node exists!
 
 SELECTOR RULES:
 1. PREFER selectors from provided page elements when available
@@ -1583,6 +1589,11 @@ WHEN TO USE gojs_scroll_canvas:
 - gojs_scroll_canvas = scrolls the MAIN CANVAS (diagram area with actual model nodes like Multilevel Rule, Join Rules)
 - If user says "scroll to find X in canvas" → use gojs_scroll_canvas (NOT gojs_scroll_palette!)
 - If user says "scroll to find X in palette" → use gojs_scroll_palette
+
+**CLEAR / DESELECT CANVAS SELECTION - Use gojs_clear_selection (NOT gojs_click!):**
+- "Clear canvas selection" / "Deselect all nodes" / "Deselect Fields" / "Click empty area in canvas" →
+  {"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}
+- NEVER map deselect instructions to gojs_click with node_identifier "empty area" - that node does not exist!
 
 **AUTOMATIC SCROLL RULE FOR PALETTE ELEMENTS:**
 When user mentions clicking/dragging ANY element from palette (like 'Model Table', 'Characteristic', 'Key Figure', etc.),

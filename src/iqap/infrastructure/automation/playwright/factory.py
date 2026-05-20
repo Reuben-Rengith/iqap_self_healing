@@ -99,6 +99,7 @@ class PlaywrightActionFactory:
             "gojs_click": GoJSClickNodeAction,
             "gojs_select": GoJSSelectNodeAction,
             "gojs_get_nodes": GoJSGetNodesAction,
+            "gojs_clear_selection": GoJSClearSelectionAction,
             "canvas_detect": CanvasLibraryDetectAction,
             "gojs_drag": GoJSDragAndDropAction,
             "gojs_scroll_palette": GoJSScrollPaletteAction,

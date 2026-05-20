@@ -3622,3 +3622,131 @@ class GoJSGetNodesAction(IBrowserAction):
                 message=f"Failed to get GoJS nodes: {str(e)}",
                 execution_time_ms=execution_time_ms
             )
+
+
+class GoJSClearSelectionAction(IBrowserAction):
+    """
+    Clear selected nodes on GoJS diagram(s).
+
+    Use after editing a canvas node (e.g. Fields) when the next steps need no
+    canvas selection (e.g. palette drag-and-drop).
+
+    Parameters:
+        diagram_target: 'canvas' (default), 'palette', or 'all'
+    """
+
+    def validate_parameters(self, **kwargs: Any) -> None:
+        pass
+
+    def execute(self, page: Page, **kwargs: Any) -> ActionResult:
+        diagram_target = (kwargs.get('diagram_target') or 'canvas').lower()
+        start_time = time.time()
+
+        clear_script = f"""
+        () => {{
+            const target = {repr(diagram_target)};
+
+            let goLib = null;
+            if (typeof go !== 'undefined') goLib = go;
+            else if (typeof window.go !== 'undefined') goLib = window.go;
+
+            if (!goLib) {{
+                return {{ error: 'GoJS library not found' }};
+            }}
+
+            const isPaletteDiagram = (name) =>
+                (name || '').toLowerCase().includes('palette') || name === 'canvas_0';
+
+            const diagrams = [];
+            const canvases = document.querySelectorAll('canvas');
+            for (const canvas of canvases) {{
+                const parentDiv = canvas.parentElement;
+                if (!parentDiv) continue;
+                try {{
+                    const diagram = goLib.Diagram.fromDiv(parentDiv);
+                    if (diagram) {{
+                        diagrams.push({{
+                            diagram,
+                            name: parentDiv.id || canvas.id || 'canvas_' + diagrams.length
+                        }});
+                    }}
+                }} catch (e) {{}}
+            }}
+
+            if (diagrams.length === 0) {{
+                const names = ['myDiagram', 'diagram', 'mainDiagram', 'myPalette', 'palette'];
+                for (const name of names) {{
+                    try {{
+                        const d = eval(name);
+                        if (d && d instanceof goLib.Diagram) {{
+                            diagrams.push({{ diagram: d, name }});
+                        }}
+                    }} catch (e) {{}}
+                }}
+            }}
+
+            if (diagrams.length === 0) {{
+                return {{ error: 'No GoJS diagram found' }};
+            }}
+
+            let toClear = diagrams;
+            if (target === 'canvas') {{
+                const canvasOnly = diagrams.filter(d => !isPaletteDiagram(d.name));
+                if (canvasOnly.length > 0) toClear = canvasOnly;
+            }} else if (target === 'palette') {{
+                const paletteOnly = diagrams.filter(d => isPaletteDiagram(d.name));
+                if (paletteOnly.length > 0) toClear = paletteOnly;
+            }}
+
+            const cleared = [];
+            for (const {{ diagram, name }} of toClear) {{
+                const before = diagram.selection.count;
+                if (before > 0) {{
+                    diagram.startTransaction('clearSelection');
+                    diagram.clearSelection();
+                    diagram.commitTransaction('clearSelection');
+                }}
+                cleared.push({{
+                    name,
+                    selection_before: before,
+                    selection_after: diagram.selection.count
+                }});
+            }}
+
+            return {{
+                success: true,
+                diagram_target: target,
+                cleared
+            }};
+        }}
+        """
+
+        try:
+            logger.info(f"GoJS: Clearing selection (target={diagram_target})")
+            result = page.evaluate(clear_script)
+            execution_time_ms = int((time.time() - start_time) * 1000)
+
+            if result.get('error'):
+                return ActionResult.failure_result(
+                    message=result['error'],
+                    execution_time_ms=execution_time_ms
+                )
+
+            cleared = result.get('cleared', [])
+            total_before = sum(c.get('selection_before', 0) for c in cleared)
+            logger.info(
+                f"GoJS: Cleared selection on {len(cleared)} diagram(s), "
+                f"had {total_before} selected part(s) ({execution_time_ms}ms)"
+            )
+
+            return ActionResult.success_result(
+                message="Cleared GoJS canvas selection",
+                data=result,
+                execution_time_ms=execution_time_ms
+            )
+        except Exception as e:
+            execution_time_ms = int((time.time() - start_time) * 1000)
+            return ActionResult.failure_result(
+                message=f"Failed to clear GoJS selection: {str(e)}",
+                execution_time_ms=execution_time_ms
+            )
