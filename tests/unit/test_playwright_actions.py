@@ -144,15 +144,160 @@ class TestInputActions:
         """Test typing text."""
         action = TypeAction()
         mock_page = Mock()
+        mock_locator = Mock()
+        mock_locator_first = Mock()
+        mock_locator.first = mock_locator_first
+        mock_page.locator.return_value = mock_locator
+        mock_element = Mock()
+        mock_element.evaluate.side_effect = [
+            "input",
+            "text",
+            "",
+            "",
+            "",
+            "Hello World",
+        ]
+        mock_page.query_selector.return_value = mock_element
         
-        result = action.execute(
-            mock_page,
-            selector="#input",
-            value="Hello World"
-        )
+        with patch.object(action, "_is_dialog_visible", return_value=False), patch.object(
+            action, "_is_handsontable_cell", return_value=False
+        ):
+            result = action.execute(
+                mock_page,
+                selector="#input",
+                value="Hello World"
+            )
         
         assert result.success
-        mock_page.fill.assert_called_once_with("#input", "Hello World", timeout=30000)
+        mock_page.click.assert_called_once_with("#input", timeout=5000)
+        mock_page.type.assert_called_once_with("#input", "Hello World", delay=50)
+
+    def test_type_action_strict_verify_failure_when_value_not_written(self):
+        """Test healed typing fails when verification shows the field stayed empty."""
+        action = TypeAction()
+        mock_page = Mock()
+        mock_locator = Mock()
+        mock_locator_first = Mock()
+        mock_locator.first = mock_locator_first
+        mock_page.locator.return_value = mock_locator
+        mock_element = Mock()
+        mock_element.evaluate.side_effect = [
+            "input",
+            "text",
+            "",
+            "",
+            "",
+            "",
+        ]
+        mock_page.query_selector.return_value = mock_element
+
+        with patch.object(action, "_is_dialog_visible", return_value=False), patch.object(
+            action, "_is_handsontable_cell", return_value=False
+        ):
+            result = action.execute(
+                mock_page,
+                selector="#query-input",
+                value="select * from users",
+                strict_verify_input=True,
+            )
+
+        assert not result.success
+        assert "field remained empty" in result.message.lower()
+        mock_page.click.assert_called_once_with("#query-input", timeout=5000)
+        mock_page.type.assert_called_once_with("#query-input", "select * from users", delay=50)
+
+    def test_type_action_uses_code_editor_fallback_for_query_steps(self):
+        """Test query-writing steps trigger code editor fallback when selector typing fails."""
+        action = TypeAction()
+        mock_page = Mock()
+        mock_locator = Mock()
+        mock_locator_first = Mock()
+        mock_locator.first = mock_locator_first
+        mock_page.locator.return_value = mock_locator
+        mock_page.wait_for_selector.side_effect = Exception("Timeout 30000ms")
+
+        with patch.object(action, "_is_dialog_visible", return_value=False), patch.object(
+            action, "_find_and_type_into_code_editor", return_value=True
+        ) as mock_editor_fallback:
+            result = action.execute(
+                mock_page,
+                selector="#query-editor",
+                value="select * from users",
+                description="Write query in SQL editor",
+            )
+
+        assert result.success
+        assert "code editor" in result.message.lower()
+        mock_editor_fallback.assert_called_once_with(mock_page, "select * from users")
+
+    def test_find_and_type_into_monaco_uses_real_click_and_api_write(self):
+        """Test Monaco editors use a real click target and Monaco API write when available."""
+        action = TypeAction()
+        mock_page = Mock()
+        mock_page.mouse = Mock()
+        mock_page.keyboard = Mock()
+        mock_page.evaluate.side_effect = [
+            {
+                "found": True,
+                "type": "monaco",
+                "selector": "monaco-view-lines",
+                "clickTarget": {"x": 140, "y": 90},
+            },
+            {"success": True, "method": "editor.setValue"},
+            {
+                "matched": True,
+                "matched_source": "monaco-model-0",
+                "actual_preview": "select * from users",
+            },
+        ]
+
+        result = action._find_and_type_into_code_editor(mock_page, "select * from users")
+
+        assert result is True
+        mock_page.mouse.click.assert_called_once_with(140, 90)
+        mock_page.keyboard.type.assert_not_called()
+
+    def test_type_action_routes_monaco_div_to_editor_flow(self):
+        """Test Monaco container selectors bypass normal page.type/page.fill logic."""
+        action = TypeAction()
+        mock_page = Mock()
+        mock_locator = Mock()
+        mock_locator_first = Mock()
+        mock_locator.first = mock_locator_first
+        mock_page.locator.return_value = mock_locator
+        mock_element = Mock()
+        mock_element.evaluate.side_effect = [
+            "div",   # tagName
+            "",      # aria-label
+            "",      # placeholder
+        ]
+        mock_page.query_selector.return_value = mock_element
+
+        with patch.object(action, "_is_dialog_visible", return_value=False), patch.object(
+            action, "_is_handsontable_cell", return_value=False
+        ), patch.object(
+            action, "_is_code_editor_element", return_value=True
+        ), patch.object(
+            action, "_find_and_type_into_code_editor", return_value=True
+        ) as mock_editor_flow:
+            result = action.execute(
+                mock_page,
+                selector=".monaco-scrollable-element.editor-scrollable",
+                value="WHERE (CH_MATC != 'M1001')",
+                description="Write query in SQL editor",
+            )
+
+        assert result.success
+        assert "code editor" in result.message.lower()
+        mock_editor_flow.assert_called_once_with(mock_page, "WHERE (CH_MATC != 'M1001')", 50)
+        mock_page.type.assert_not_called()
+        mock_page.fill.assert_not_called()
+
+    def test_code_editor_context_is_not_triggered_for_plain_form_field(self):
+        """Test normal form-field typing is not misclassified as code-editor typing."""
+        action = TypeAction()
+
+        assert action._is_code_editor_context("Enter product code in product field", "#product-code") is False
     
     def test_type_action_missing_parameters(self):
         """Test type without required parameters."""

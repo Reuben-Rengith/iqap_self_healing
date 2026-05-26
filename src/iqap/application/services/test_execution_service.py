@@ -465,6 +465,24 @@ class TestExecutionService:
             
             # Pre-execution validation: Check for duplicate selectors in type actions
             self._validate_test_steps(steps, test_run_id, db)
+
+            def _looks_like_editor_expression(step_value: Any, description_text: str = "") -> bool:
+                candidate = f"{step_value or ''} {description_text or ''}".upper()
+                expression_markers = [
+                    "WHERE ",
+                    " SELECT ",
+                    " FROM ",
+                    " LIKE ",
+                    " AND ",
+                    " OR ",
+                    "!=",
+                    ">=",
+                    "<=",
+                    "<>",
+                ]
+                quote_count = candidate.count("'")
+                has_expression_marker = any(marker in f" {candidate} " for marker in expression_markers)
+                return has_expression_marker or quote_count >= 2
             
             # Execute each step
             for i, step in enumerate(steps):
@@ -484,6 +502,8 @@ class TestExecutionService:
                 step_id = step.get("id") or (i + 1)  # Use ID if available, fallback to step number
                 description = step.get("description") or action
                 selector = step.get("selector", "")  # For form submission validation
+                value = step.get("value")
+                previous_step = steps[i - 1] if i > 0 else {}
                 
                 # EXECUTION-TIME FIX: Convert 'click' to 'click_new_tab' when appropriate
                 # This ensures correct action even for pre-generated steps stored in database
@@ -678,6 +698,24 @@ class TestExecutionService:
                         logger.info(
                             f"SELECTOR OVERRIDE AT EXECUTION: '{selector}' for '{description}'"
                         )
+
+                # EXECUTION FIX: After clicking "Edit Calculation", SQL/formula text must go to Monaco,
+                # not a generic dropdown text field that may also be visible on the page.
+                if (
+                    action == "type"
+                    and selector
+                    and "dropdown-text-field" in selector
+                    and _looks_like_editor_expression(value, description)
+                ):
+                    previous_description = str(previous_step.get("description", "")).lower()
+                    previous_selector = str(previous_step.get("selector", "")).lower()
+                    if "edit calculation" in previous_description or "edit calculation" in previous_selector:
+                        step["selector"] = ".monaco-scrollable-element.editor-scrollable"
+                        selector = step["selector"]
+                        logger.info(
+                            "EXECUTION FIX: Redirecting SQL/formula typing from dropdown field to Monaco editor "
+                            "after Edit Calculation click"
+                        )
                 
                 logger.info(f"Step {i+1}/{len(steps)}: {action}")
                 
@@ -861,6 +899,9 @@ class TestExecutionService:
                                             # Retry action with healed selector
                                             step_with_healed_selector = step.copy()
                                             step_with_healed_selector["selector"] = healed_selector
+                                            if action == "type":
+                                                # Healed typing steps must prove the text actually landed.
+                                                step_with_healed_selector["strict_verify_input"] = True
                                             if action == "goto" and fallback_target_url:
                                                 step_with_healed_selector["fallback_url"] = fallback_target_url
                                             
@@ -934,7 +975,9 @@ class TestExecutionService:
                                                         db=db
                                                     )
                                             else:
-                                                logger.warning(f"Action still failed even after self-healing")
+                                                logger.warning(
+                                                    f"Action still failed even after self-healing: {result.message}"
+                                                )
                                     else:
                                         logger.warning(f"Self-healing could not find a working selector")
                                         if self.websocket_manager:
