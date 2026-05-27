@@ -43,16 +43,34 @@ def parse_is_prerequisite(extra_params_str: str) -> bool:
     return False
 
 
+def parse_extra_params(extra_params_str: str) -> dict:
+    """Parse stored extra params JSON safely."""
+    if not extra_params_str:
+        return {}
+    try:
+        extra = json.loads(extra_params_str)
+        return extra if isinstance(extra, dict) else {}
+    except (json.JSONDecodeError, TypeError):
+        return {}
+
+
 def step_to_list_response(step: TestStep) -> TestStepResponse:
     """Lightweight step payload for history/list views (no selenium_code blobs)."""
+    extra = parse_extra_params(step.extra_params)
     return TestStepResponse(
         id=step.id,
         step_number=step.step_number,
         action=step.action,
         description=None,
+        node_identifier=extra.get("node_identifier"),
+        source_identifier=extra.get("source_identifier"),
+        target_identifier=extra.get("target_identifier"),
         selector=None,
+        key=extra.get("key"),
+        keys=extra.get("keys"),
         value=None,
         url=None,
+        selection_mode=extra.get("selection_mode"),
         expected_result=None,
         actual_result=None,
         status=step.status,
@@ -66,19 +84,27 @@ def step_to_list_response(step: TestStep) -> TestStepResponse:
         framework=None,
         browser_type=None,
         is_prerequisite=False,
+        extra_params=step.extra_params,
     )
 
 
 def step_to_response(step: TestStep) -> TestStepResponse:
     """Build API response for a single test step."""
+    extra = parse_extra_params(step.extra_params)
     return TestStepResponse(
         id=step.id,
         step_number=step.step_number,
         action=step.action,
         description=step.description,
+        node_identifier=extra.get("node_identifier"),
+        source_identifier=extra.get("source_identifier"),
+        target_identifier=extra.get("target_identifier"),
         selector=step.selector,
+        key=extra.get("key"),
+        keys=extra.get("keys"),
         value=step.value,
         url=step.url,
+        selection_mode=extra.get("selection_mode"),
         expected_result=step.expected_result,
         actual_result=step.actual_result,
         status=step.status,
@@ -92,6 +118,7 @@ def step_to_response(step: TestStep) -> TestStepResponse:
         framework=step.framework,
         browser_type=step.browser_type,
         is_prerequisite=parse_is_prerequisite(step.extra_params),
+        extra_params=step.extra_params,
     )
 
 

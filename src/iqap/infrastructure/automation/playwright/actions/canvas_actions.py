@@ -30,6 +30,7 @@ from .gojs_node_actions import (
     GoJSClickNodeAction,
     GoJSSelectNodeAction,
     GoJSGetNodesAction,
+    GoJSClearSelectionAction,
 )
 
 # GoJS drag and drop
@@ -55,6 +56,7 @@ __all__ = [
     "GoJSClickNodeAction",
     "GoJSSelectNodeAction",
     "GoJSGetNodesAction",
+    "GoJSClearSelectionAction",
     # Drag and drop
     "GoJSDragAndDropAction",
     # Palette & canvas scroll actions

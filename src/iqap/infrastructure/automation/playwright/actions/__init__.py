@@ -32,6 +32,7 @@ from .tab_script_actions import (
 from .canvas_actions import (
     CanvasClickAction, CanvasDragAction,
     GoJSDetectAction, GoJSClickNodeAction, GoJSSelectNodeAction, GoJSGetNodesAction,
+    GoJSClearSelectionAction,
     CanvasLibraryDetectAction, GoJSDragAndDropAction, GoJSScrollPaletteAction,
     GoJSScrollCanvasAction
 )
@@ -95,6 +96,7 @@ __all__ = [
     "GoJSClickNodeAction",
     "GoJSSelectNodeAction",
     "GoJSGetNodesAction",
+    "GoJSClearSelectionAction",
     "CanvasLibraryDetectAction",
     "GoJSDragAndDropAction",
     "GoJSScrollPaletteAction",

@@ -40,17 +40,19 @@ class ClickAction(IBrowserAction):
         ]
         return any(keyword in selector_lower for keyword in auth_keywords)
     
-    def _is_toggle_expand_click(self, selector: str) -> bool:
+    def _is_toggle_expand_click(self, selector: str, description: str = '') -> bool:
         """
         Detect if this click is for a toggle/expand button that reveals UI elements.
         
         Args:
             selector: The element selector being clicked
+            description: Step description (avoids treating field dropdowns as panel toggles)
             
         Returns:
             True if toggle/expand button, False otherwise
         """
         selector_lower = selector.lower()
+        description_lower = (description or '').lower()
         toggle_keywords = [
             'toggle-btn', 'toggle_btn', 'togglebtn',
             'expand-btn', 'expand_btn', 'expandbtn',
@@ -58,7 +60,25 @@ class ClickAction(IBrowserAction):
             'accordion', 'panel-toggle', 'inspector-expand',
             'palette-expand', 'expand-button'  # Added for palette and general expand buttons
         ]
-        return any(keyword in selector_lower for keyword in toggle_keywords)
+        if not any(keyword in selector_lower for keyword in toggle_keywords):
+            return False
+
+        # expand-btn is shared in inspector UI; "Input Function dropdown" is NOT a panel toggle.
+        dropdown_field_tokens = ('dropdown', 'drop down', 'drop-down')
+        inspector_panel_phrases = (
+            'inspector expand',
+            'expand inspector',
+            'expand the inspector',
+            'expand the panel',
+            'expand panel',
+            'inspector panel button',
+            'inspector expander',
+        )
+        if any(token in description_lower for token in dropdown_field_tokens):
+            if not any(phrase in description_lower for phrase in inspector_panel_phrases):
+                return False
+
+        return True
     
     def _is_dropdown_menu_click(self, selector: str, description: str = '') -> bool:
         """
@@ -2932,7 +2952,7 @@ class ClickAction(IBrowserAction):
             # FIX: ALWAYS verify element is actually visible before clicking
             # Previously this only ran when element_found=False, but we need to verify
             # even when scroll succeeded, because the element might still be hidden/not clickable
-            if not element_found or self._is_toggle_expand_click(selector):
+            if not element_found or self._is_toggle_expand_click(selector, description):
                 if not element_found:
                     logger.warning(f"   Element not found during scroll preparation, performing visibility check...")
                 else:
@@ -3005,7 +3025,7 @@ class ClickAction(IBrowserAction):
             
             # FIX: For toggle/expand buttons, use JavaScript click for better reliability
             # These buttons often have complex event handling that Playwright's native click misses
-            use_js_click_for_toggle = self._is_toggle_expand_click(selector)
+            use_js_click_for_toggle = self._is_toggle_expand_click(selector, description)
             
             # FIX: For toggle buttons, detect if panel is currently OPEN or CLOSED before clicking
             # This allows us to verify the toggle actually changed state (open→close OR close→open)
@@ -3407,7 +3427,7 @@ class ClickAction(IBrowserAction):
                     self._wait_for_button_re_enabled(page, selector, timeout_seconds=120)
             
             # Wait for panel expansion/collapse after toggle/expand button clicks
-            if self._is_toggle_expand_click(selector):
+            if self._is_toggle_expand_click(selector, description):
                 # FIX: Toggle buttons can EXPAND (open) or COLLAPSE (close) a panel
                 # We detected the state BEFORE the click - now verify the state CHANGED
                 expected_action = "CLOSE" if panel_was_open_before_click else "OPEN"

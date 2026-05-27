@@ -10,6 +10,7 @@ from typing import Any
 from playwright.sync_api import Page
 
 from ...interfaces import IBrowserAction, ActionResult
+from ...gojs_clipboard import try_gojs_clipboard_via_keyboard
 
 
 logger = logging.getLogger(__name__)
@@ -107,7 +108,62 @@ class TypeAction(IBrowserAction):
             }""")
         except Exception:
             return False
-    
+
+    def _is_code_editor_context(self, description: str = "", selector: str = "") -> bool:
+        """Return True when the step clearly targets a code/query editor."""
+        description_lower = str(description or "").lower()
+        selector_lower = str(selector or "").lower()
+        code_editor_keywords = [
+            'monaco', 'codemirror', 'ace editor',
+            'edit calculation',
+            'enter calculation', 'type calculation', 'write formula',
+            'enter formula', 'type formula', 'enter expression',
+            'type expression', 'code editor', 'formula editor',
+            'calculation editor', 'expression editor',
+            'write query', 'enter query', 'type query',
+            'query editor', 'sql editor', 'write sql query',
+        ]
+        return any(kw in description_lower for kw in code_editor_keywords) or any(
+            kw in selector_lower for kw in [
+                'monaco',
+                'codemirror',
+                'ace_',
+                'code-editor',
+                'formula-editor',
+                'calculation-editor',
+                'expression-editor',
+            ]
+        )
+
+    def _is_code_editor_element(self, element: Any) -> bool:
+        """Check whether the resolved element is a Monaco/CodeMirror/Ace/editor container."""
+        try:
+            return bool(element.evaluate("""el => {
+                const editorSelector = [
+                    '.monaco-editor',
+                    '.monaco-scrollable-element.editor-scrollable',
+                    '[class*="monaco"]',
+                    '.CodeMirror',
+                    '.cm-editor',
+                    '[class*="codemirror"]',
+                    '.ace_editor',
+                    '[class*="ace-editor"]',
+                    '.code-editor',
+                    '.formula-editor',
+                    '.calculation-editor',
+                    '.expression-editor'
+                ].join(', ');
+
+                if (el.matches?.(editorSelector)) return true;
+                if (el.closest?.(editorSelector)) return true;
+                if (el.querySelector?.(editorSelector)) return true;
+
+                const className = String(el.className || '').toLowerCase();
+                return className.includes('monaco');
+            }"""))
+        except Exception:
+            return False
+
     def _find_and_type_into_code_editor(self, page: Page, value: str, delay: int = 10) -> bool:
         """
         Find a code editor (Monaco, CodeMirror, Ace, or contenteditable) and type into it.
@@ -126,23 +182,39 @@ class TypeAction(IBrowserAction):
         try:
             logger.info(f"   Looking for code editor (Monaco, CodeMirror, or contenteditable)...")
             
-            # Try to find and focus a code editor using JavaScript
+            # Detect a visible editor target and return concrete click coordinates.
+            # Using DOM .click() inside evaluate() is not sufficient for Monaco focus.
             editor_result = page.evaluate("""() => {
+                const isVisible = (el) => {
+                    if (!el) return false;
+                    const rect = el.getBoundingClientRect();
+                    return rect.width > 0 && rect.height > 0;
+                };
+
+                const toPoint = (el) => {
+                    const rect = el.getBoundingClientRect();
+                    return {
+                        x: Math.round(rect.left + Math.min(24, Math.max(8, rect.width / 2))),
+                        y: Math.round(rect.top + Math.min(16, Math.max(8, rect.height / 2))),
+                        width: Math.round(rect.width),
+                        height: Math.round(rect.height),
+                    };
+                };
+
                 // Strategy 1: Monaco Editor
                 const monacoEditors = document.querySelectorAll('.monaco-editor, [class*="monaco"]');
                 for (const editor of monacoEditors) {
                     const textarea = editor.querySelector('textarea.inputarea, textarea');
-                    if (textarea) {
-                        textarea.focus();
+                    if (textarea && isVisible(editor)) {
                         console.log('[CodeEditor] Found Monaco editor textarea');
-                        return { found: true, type: 'monaco', selector: 'monaco-textarea' };
+                        return { found: true, type: 'monaco', selector: 'monaco-textarea', clickTarget: toPoint(editor) };
                     }
-                    // Monaco might use a contenteditable div
+
+                    // Monaco might expose the visible code area but keep the input textarea elsewhere.
                     const lines = editor.querySelector('.view-lines, .view-line');
-                    if (lines) {
-                        lines.click();
-                        console.log('[CodeEditor] Found Monaco view-lines, clicked to focus');
-                        return { found: true, type: 'monaco', selector: 'monaco-view-lines' };
+                    if (lines && isVisible(lines)) {
+                        console.log('[CodeEditor] Found Monaco view-lines');
+                        return { found: true, type: 'monaco', selector: 'monaco-view-lines', clickTarget: toPoint(lines) };
                     }
                 }
                 
@@ -150,16 +222,14 @@ class TypeAction(IBrowserAction):
                 const cmEditors = document.querySelectorAll('.CodeMirror, .cm-editor, [class*="codemirror"]');
                 for (const editor of cmEditors) {
                     const textarea = editor.querySelector('textarea');
-                    if (textarea) {
-                        textarea.focus();
+                    if (textarea && isVisible(editor)) {
                         console.log('[CodeEditor] Found CodeMirror textarea');
-                        return { found: true, type: 'codemirror', selector: 'codemirror-textarea' };
+                        return { found: true, type: 'codemirror', selector: 'codemirror-textarea', clickTarget: toPoint(editor) };
                     }
                     const content = editor.querySelector('.cm-content, .CodeMirror-code');
-                    if (content) {
-                        content.click();
-                        console.log('[CodeEditor] Found CodeMirror content, clicked to focus');
-                        return { found: true, type: 'codemirror', selector: 'codemirror-content' };
+                    if (content && isVisible(content)) {
+                        console.log('[CodeEditor] Found CodeMirror content');
+                        return { found: true, type: 'codemirror', selector: 'codemirror-content', clickTarget: toPoint(content) };
                     }
                 }
                 
@@ -167,10 +237,9 @@ class TypeAction(IBrowserAction):
                 const aceEditors = document.querySelectorAll('.ace_editor, [class*="ace-editor"]');
                 for (const editor of aceEditors) {
                     const textarea = editor.querySelector('textarea.ace_text-input');
-                    if (textarea) {
-                        textarea.focus();
+                    if (textarea && isVisible(editor)) {
                         console.log('[CodeEditor] Found Ace editor textarea');
-                        return { found: true, type: 'ace', selector: 'ace-textarea' };
+                        return { found: true, type: 'ace', selector: 'ace-textarea', clickTarget: toPoint(editor) };
                     }
                 }
                 
@@ -180,9 +249,8 @@ class TypeAction(IBrowserAction):
                     const rect = editable.getBoundingClientRect();
                     // Only consider visible editables of reasonable size (not tiny ones)
                     if (rect.width > 100 && rect.height > 20 && rect.width > 0 && rect.height > 0) {
-                        editable.focus();
                         console.log('[CodeEditor] Found contenteditable element:', editable.className);
-                        return { found: true, type: 'contenteditable', selector: 'contenteditable' };
+                        return { found: true, type: 'contenteditable', selector: 'contenteditable', clickTarget: toPoint(editable) };
                     }
                 }
                 
@@ -192,15 +260,18 @@ class TypeAction(IBrowserAction):
                     const rect = textarea.getBoundingClientRect();
                     // Only consider visible textareas of reasonable size
                     if (rect.width > 100 && rect.height > 50 && rect.width > 0 && rect.height > 0) {
-                        textarea.focus();
                         console.log('[CodeEditor] Found suitable textarea:', textarea.className);
-                        return { found: true, type: 'textarea', selector: 'textarea' };
+                        return { found: true, type: 'textarea', selector: 'textarea', clickTarget: toPoint(textarea) };
                     }
                 }
                 
                 // Strategy 6: Look for elements with editor-related classes
-                const editorClasses = ['.editor', '.code-editor', '.text-editor', '.formula-editor', 
-                                       '.calculation-editor', '.expression-editor', '[class*="editor"]'];
+                const editorClasses = [
+                    '.code-editor',
+                    '.formula-editor',
+                    '.calculation-editor',
+                    '.expression-editor'
+                ];
                 for (const cls of editorClasses) {
                     const editors = document.querySelectorAll(cls);
                     for (const editor of editors) {
@@ -209,11 +280,9 @@ class TypeAction(IBrowserAction):
                             // Try to find focusable child or focus the editor itself
                             const focusable = editor.querySelector('textarea, input, [contenteditable="true"]');
                             if (focusable) {
-                                focusable.focus();
-                                return { found: true, type: 'editor-class', selector: cls };
+                                return { found: true, type: 'editor-class', selector: cls, clickTarget: toPoint(focusable) };
                             }
-                            editor.click();
-                            return { found: true, type: 'editor-class-click', selector: cls };
+                            return { found: true, type: 'editor-class-click', selector: cls, clickTarget: toPoint(editor) };
                         }
                     }
                 }
@@ -223,6 +292,28 @@ class TypeAction(IBrowserAction):
             
             if editor_result and editor_result.get('found'):
                 logger.info(f"   Found code editor: {editor_result.get('type')} ({editor_result.get('selector')})")
+
+                click_target = editor_result.get("clickTarget") or {}
+                click_x = click_target.get("x")
+                click_y = click_target.get("y")
+                if click_x is not None and click_y is not None:
+                    page.mouse.click(click_x, click_y)
+                    page.wait_for_timeout(100)
+
+                if editor_result.get("type") == "monaco":
+                    monaco_result = self._set_monaco_value_via_api(page, value)
+                    if monaco_result.get("success"):
+                        verification = self._verify_code_editor_content(page, value)
+                        if verification.get("matched"):
+                            logger.info(
+                                f"   Successfully wrote Monaco editor content "
+                                f"({monaco_result.get('method', 'monaco-api')})"
+                            )
+                            return True
+                        logger.warning(
+                            "   Monaco API reported success but verification still failed. "
+                            f"Observed content preview: {verification.get('actual_preview', '')}"
+                        )
                 
                 # Wait a moment for editor to be fully focused
                 page.wait_for_timeout(200)
@@ -239,9 +330,21 @@ class TypeAction(IBrowserAction):
                 # Type the value using keyboard
                 logger.info(f"   Typing {len(value)} characters into code editor...")
                 page.keyboard.type(value, delay=delay)
-                
-                logger.info(f"   Successfully typed into code editor")
-                return True
+                page.wait_for_timeout(150)
+
+                verification = self._verify_code_editor_content(page, value)
+                if verification.get("matched"):
+                    logger.info(
+                        f"   Successfully typed into code editor "
+                        f"({verification.get('matched_source', 'verified')})"
+                    )
+                    return True
+
+                logger.warning(
+                    "   Code editor verification failed after typing. "
+                    f"Observed content preview: {verification.get('actual_preview', '')}"
+                )
+                return False
             else:
                 logger.warning(f"   No code editor found on page")
                 return False
@@ -249,6 +352,161 @@ class TypeAction(IBrowserAction):
         except Exception as e:
             logger.warning(f"   Code editor typing failed: {e}")
             return False
+
+    def _set_monaco_value_via_api(self, page: Page, value: str) -> dict[str, Any]:
+        """Try to update Monaco using its editor/model API when present."""
+        try:
+            result = page.evaluate(
+                """(newValue) => {
+                    const isVisible = (el) => {
+                        if (!el) return false;
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 100 && rect.height > 20;
+                    };
+
+                    const monacoApi = window.monaco && window.monaco.editor;
+                    if (!monacoApi) {
+                        return { success: false, reason: 'monaco_api_unavailable' };
+                    }
+
+                    const visibleRoots = Array.from(document.querySelectorAll('.monaco-editor, [class*="monaco"]'))
+                        .filter((el) => isVisible(el) && (el.classList.contains('monaco-editor') || el.querySelector('.view-lines, .view-line')));
+
+                    const editorMatchesRoot = (editor, root) => {
+                        try {
+                            const domNode = editor.getDomNode && editor.getDomNode();
+                            return !!domNode && (domNode === root || domNode.contains(root) || root.contains(domNode));
+                        } catch {
+                            return false;
+                        }
+                    };
+
+                    let editors = [];
+                    if (typeof monacoApi.getEditors === 'function') {
+                        editors = monacoApi.getEditors();
+                    }
+
+                    for (const root of visibleRoots) {
+                        for (const editor of editors) {
+                            if (!editorMatchesRoot(editor, root)) continue;
+                            try {
+                                if (typeof editor.focus === 'function') editor.focus();
+                                if (typeof editor.setValue === 'function') {
+                                    editor.setValue(newValue);
+                                    return { success: true, method: 'editor.setValue' };
+                                }
+                                const model = editor.getModel && editor.getModel();
+                                if (model && typeof model.setValue === 'function') {
+                                    model.setValue(newValue);
+                                    return { success: true, method: 'model.setValue' };
+                                }
+                            } catch (err) {
+                                return { success: false, reason: String(err) };
+                            }
+                        }
+                    }
+
+                    if (typeof monacoApi.getModels === 'function') {
+                        const models = monacoApi.getModels();
+                        if (models.length === 1 && typeof models[0].setValue === 'function') {
+                            models[0].setValue(newValue);
+                            return { success: true, method: 'single-model.setValue' };
+                        }
+                    }
+
+                    return { success: false, reason: 'no_visible_monaco_editor_match' };
+                }""",
+                value,
+            )
+            return result or {"success": False, "reason": "empty_result"}
+        except Exception as monaco_error:
+            logger.debug(f"   Monaco API write failed: {monaco_error}")
+            return {"success": False, "reason": str(monaco_error)}
+
+    def _verify_code_editor_content(self, page: Page, expected_value: str) -> dict[str, Any]:
+        """Verify the expected text is present in a visible code editor."""
+        try:
+            result = page.evaluate(
+                """(expectedValue) => {
+                    const normalize = (value) => String(value || '')
+                        .replace(/\\r\\n/g, '\\n')
+                        .replace(/\\s+/g, ' ')
+                        .trim();
+
+                    const expected = normalize(expectedValue);
+                    const candidates = [];
+
+                    const pushCandidate = (label, value) => {
+                        if (value === undefined || value === null) return;
+                        const text = String(value);
+                        if (text.trim()) {
+                            candidates.push({ label, value: text });
+                        }
+                    };
+
+                    const monacoApi = window.monaco && window.monaco.editor;
+                    if (monacoApi && typeof monacoApi.getModels === 'function') {
+                        monacoApi.getModels().forEach((model, index) => {
+                            try {
+                                pushCandidate(`monaco-model-${index}`, model.getValue());
+                            } catch {}
+                        });
+                    }
+
+                    document.querySelectorAll('.monaco-editor, [class*="monaco"]').forEach((editor, index) => {
+                        pushCandidate(`monaco-${index}-lines`, editor.querySelector('.view-lines, .view-line')?.textContent);
+                        pushCandidate(`monaco-${index}-text`, editor.textContent);
+                    });
+
+                    document.querySelectorAll('.CodeMirror, .cm-editor, [class*="codemirror"]').forEach((editor, index) => {
+                        pushCandidate(`codemirror-${index}-textarea`, editor.querySelector('textarea')?.value);
+                        pushCandidate(`codemirror-${index}-content`, editor.querySelector('.cm-content, .CodeMirror-code')?.textContent);
+                        pushCandidate(`codemirror-${index}-text`, editor.textContent);
+                    });
+
+                    document.querySelectorAll('.ace_editor, [class*="ace-editor"]').forEach((editor, index) => {
+                        pushCandidate(`ace-${index}-textarea`, editor.querySelector('textarea.ace_text-input, textarea')?.value);
+                        pushCandidate(`ace-${index}-text`, editor.textContent);
+                    });
+
+                    document.querySelectorAll('[contenteditable="true"]').forEach((editable, index) => {
+                        const rect = editable.getBoundingClientRect();
+                        if (rect.width > 0 && rect.height > 0) {
+                            pushCandidate(`contenteditable-${index}`, editable.textContent || editable.innerText);
+                        }
+                    });
+
+                    document.querySelectorAll('textarea').forEach((textarea, index) => {
+                        const rect = textarea.getBoundingClientRect();
+                        if (rect.width > 0 && rect.height > 0) {
+                            pushCandidate(`textarea-${index}`, textarea.value);
+                        }
+                    });
+
+                    const active = document.activeElement;
+                    if (active) {
+                        pushCandidate('active-value', active.value);
+                        pushCandidate('active-text', active.textContent || active.innerText);
+                    }
+
+                    const matched = candidates.find((candidate) => {
+                        const normalized = normalize(candidate.value);
+                        return normalized === expected || normalized.includes(expected);
+                    });
+
+                    const preview = matched?.value || candidates[0]?.value || '';
+                    return {
+                        matched: Boolean(matched),
+                        matched_source: matched?.label || null,
+                        actual_preview: String(preview).slice(0, 200)
+                    };
+                }""",
+                expected_value,
+            )
+            return result or {"matched": False, "matched_source": None, "actual_preview": ""}
+        except Exception as verify_error:
+            logger.debug(f"   Could not verify code editor content: {verify_error}")
+            return {"matched": False, "matched_source": None, "actual_preview": ""}
     
     def _type_into_handsontable(self, page: Page, selector: str, value: str, delay: int = 50) -> bool:
         """
@@ -397,6 +655,7 @@ class TypeAction(IBrowserAction):
         delay = kwargs.get('delay', 50)  # Typing delay in ms
         timeout = kwargs.get('timeout') or 30000
         verify_input = kwargs.get('verify_input', True)  # Verify input was entered
+        strict_verify_input = kwargs.get('strict_verify_input', False)
         start_time = time.time()
         
         try:
@@ -494,6 +753,8 @@ class TypeAction(IBrowserAction):
             logger.debug(f"   Waiting for {selector} to be visible and enabled...")
             page.wait_for_selector(selector, state="visible", timeout=timeout)
             
+            description_lower = str(kwargs.get('description', '')).lower()
+
             # Get element info for better error messages and validation
             element = page.query_selector(selector)
             if element:
@@ -529,10 +790,29 @@ class TypeAction(IBrowserAction):
                     else:
                         # Fall through to try standard fill method as backup
                         logger.info(f"   Trying standard fill method as fallback...")
+
+                editor_targeted = self._is_code_editor_element(element) or self._is_code_editor_context(
+                    kwargs.get('description', ''),
+                    selector,
+                )
+                if editor_targeted:
+                    logger.info("   Detected code editor target - using editor typing flow")
+                    if self._find_and_type_into_code_editor(page, value, delay):
+                        execution_time_ms = int((time.time() - start_time) * 1000)
+                        return ActionResult.success_result(
+                            message=f"Typed into code editor {selector}",
+                            data={"selector": selector, "value_length": len(value), "method": "editor_detection"},
+                            execution_time_ms=execution_time_ms
+                        )
+
+                    execution_time_ms = int((time.time() - start_time) * 1000)
+                    return ActionResult.failure_result(
+                        message=f"VALIDATION FAILED: Could not write text into code editor for {selector}",
+                        data={"selector": selector, "value_length": len(value)},
+                        execution_time_ms=execution_time_ms
+                    )
                 
                 # STRICT VALIDATION: Fail if typing into obviously wrong field
-                description_lower = str(kwargs.get('description', '')).lower()
-                
                 # Check if typing password into non-password field
                 if 'password' in description_lower and input_type != 'password':
                     error_msg = f"VALIDATION FAILED: Attempting to type password into non-password field (type='{input_type}')"
@@ -645,10 +925,36 @@ class TypeAction(IBrowserAction):
             if verify_input and element:
                 try:
                     actual_value = element.evaluate("el => el.value")
-                    if actual_value != value:
-                        logger.warning(f"WARNING: Expected value '{value}' but field contains '{actual_value}'")
-                        # Log this as a warning but don't fail - sometimes JS frameworks handle values differently
-                        logger.warning(f"   This might indicate the wrong field was targeted or value was cleared by JS")
+                    normalized_actual = actual_value.strip() if isinstance(actual_value, str) else actual_value
+                    normalized_expected = value.strip() if isinstance(value, str) else value
+                    if normalized_actual != normalized_expected:
+                        logger.warning(
+                            f"WARNING: Expected value '{value}' but field contains '{actual_value}'"
+                        )
+                        logger.warning(
+                            "   This might indicate the wrong field was targeted or value was cleared by JS"
+                        )
+                        if strict_verify_input:
+                            execution_time_ms = int((time.time() - start_time) * 1000)
+                            failure_msg = (
+                                f"VALIDATION FAILED: Input verification failed for {selector} - "
+                                f"the expected text was not present after typing"
+                            )
+                            if isinstance(actual_value, str) and actual_value == "":
+                                failure_msg = (
+                                    f"VALIDATION FAILED: Input verification failed for {selector} - "
+                                    "the field remained empty after typing"
+                                )
+                            logger.error(failure_msg)
+                            return ActionResult.failure_result(
+                                message=failure_msg,
+                                data={
+                                    "selector": selector,
+                                    "expected_length": len(value) if isinstance(value, str) else None,
+                                    "actual_length": len(actual_value) if isinstance(actual_value, str) else None,
+                                },
+                                execution_time_ms=execution_time_ms,
+                            )
                 except Exception as verify_error:
                     logger.debug(f"   Could not verify input value: {verify_error}")
             
@@ -665,15 +971,10 @@ class TypeAction(IBrowserAction):
             
             # Determine if this step is actually about typing into a code editor
             # Only allow code editor fallback when the context suggests it
-            description_lower = str(kwargs.get('description', '')).lower()
-            code_editor_keywords = [
-                'editor', 'calculation', 'formula', 'expression', 'script',
-                'code', 'monaco', 'codemirror', 'edit calculation',
-                'enter calculation', 'type calculation', 'write formula',
-                'enter formula', 'type formula', 'enter expression',
-                'type expression', 'enter code', 'type code',
-            ]
-            is_code_editor_context = any(kw in description_lower for kw in code_editor_keywords)
+            is_code_editor_context = self._is_code_editor_context(
+                kwargs.get('description', ''),
+                selector,
+            )
             
             # FALLBACK 1: If fill() failed because element is not a standard input,
             # try to find and type into a code editor (Monaco, CodeMirror, etc.)
@@ -772,13 +1073,13 @@ class PressKeyAction(IBrowserAction):
     """Press a keyboard key."""
     
     def validate_parameters(self, **kwargs: Any) -> None:
-        if 'key' not in kwargs:
-            raise ValueError("PressKeyAction requires 'key' parameter")
+        if 'key' not in kwargs and 'value' not in kwargs:
+            raise ValueError("PressKeyAction requires 'key' or 'value' parameter")
     
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         self.validate_parameters(**kwargs)
         
-        key = kwargs['key']
+        key = kwargs.get('key') or kwargs.get('value')
         selector = kwargs.get('selector')  # Optional: focus element first
         start_time = time.time()
         
@@ -809,18 +1110,41 @@ class PressKeyComboAction(IBrowserAction):
     """Press a key combination (e.g., Ctrl+A, Shift+Tab)."""
     
     def validate_parameters(self, **kwargs: Any) -> None:
-        if 'keys' not in kwargs:
-            raise ValueError("PressKeyComboAction requires 'keys' parameter")
+        if 'keys' not in kwargs and 'value' not in kwargs:
+            raise ValueError("PressKeyComboAction requires 'keys' or 'value' parameter")
     
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         self.validate_parameters(**kwargs)
         
-        keys = kwargs['keys']  # e.g., "Control+A"
+        keys = kwargs.get('keys') or kwargs.get('value')  # e.g., "Control+A"
         selector = kwargs.get('selector')
         start_time = time.time()
         
         try:
             logger.info(f"Pressing key combination: {keys}")
+
+            gojs_result = try_gojs_clipboard_via_keyboard(page, keys, selector=selector)
+            if gojs_result is not None:
+                execution_time_ms = int((time.time() - start_time) * 1000)
+                if gojs_result.get("success"):
+                    operation = gojs_result.get("operation", "clipboard")
+                    gojs_data = gojs_result.get("gojs") or {}
+                    logger.info(
+                        "GoJS %s via API (%sms, diagram=%s)",
+                        operation,
+                        execution_time_ms,
+                        gojs_data.get("diagram"),
+                    )
+                    return ActionResult.success_result(
+                        message=f"GoJS {operation} via API ({keys})",
+                        data=gojs_result,
+                        execution_time_ms=execution_time_ms,
+                    )
+                return ActionResult.failure_result(
+                    message=gojs_result.get("message") or f"GoJS {gojs_result.get('operation')} failed",
+                    data=gojs_result,
+                    execution_time_ms=execution_time_ms,
+                )
             
             if selector:
                 page.focus(selector)
@@ -863,6 +1187,21 @@ class PasteAction(IBrowserAction):
                     logger.debug(f"   Could not focus {selector}: {focus_error}")
             else:
                 logger.info(f"Pasting (Ctrl+V)")
+
+            gojs_result = try_gojs_clipboard_via_keyboard(page, "Control+V", selector=selector)
+            if gojs_result is not None:
+                execution_time_ms = int((time.time() - start_time) * 1000)
+                if gojs_result.get("success"):
+                    return ActionResult.success_result(
+                        message="GoJS paste via API",
+                        data=gojs_result,
+                        execution_time_ms=execution_time_ms,
+                    )
+                return ActionResult.failure_result(
+                    message=gojs_result.get("message") or "GoJS paste failed",
+                    data=gojs_result,
+                    execution_time_ms=execution_time_ms,
+                )
             
             page.keyboard.press("Control+v")
             

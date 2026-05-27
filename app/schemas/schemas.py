@@ -23,12 +23,20 @@ class TestRunCreate(BaseModel):
     self_healing_config_id: Optional[int] = None
 
 class TestStepStructured(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
     action: str  # goto, click, type, wait, assert, etc.
+    node_identifier: Optional[str] = None
+    source_identifier: Optional[str] = None
+    target_identifier: Optional[str] = None
     selector: Optional[str] = None
+    key: Optional[str] = None
+    keys: Optional[str] = None
     value: Optional[str] = None
     url: Optional[str] = None
     timeout: Optional[int] = None
     description: Optional[str] = None
+    selection_mode: Optional[str] = None
     test_case_group: Optional[str] = None  # e.g., "Positive Login Test", "Invalid Credentials Test"
     test_case_type: Optional[str] = None  # e.g., "positive", "negative", "boundary"
     # Selenium-specific fields for code execution
@@ -62,8 +70,12 @@ class TestStepCreate(BaseModel):
     step_number: int
     action: str
     description: Optional[str] = None
+    node_identifier: Optional[str] = None
     selector: Optional[str] = None
+    key: Optional[str] = None
+    keys: Optional[str] = None
     value: Optional[str] = None
+    selection_mode: Optional[str] = None
     expected_result: Optional[str] = None
 
 class TestStepUpdate(BaseModel):
@@ -77,10 +89,14 @@ class TestStepEdit(BaseModel):
     """Schema for editing test step content (action, description, selector, value, etc.)"""
     action: Optional[str] = None
     description: Optional[str] = None
+    node_identifier: Optional[str] = None
     selector: Optional[str] = None
+    key: Optional[str] = None
+    keys: Optional[str] = None
     value: Optional[str] = None
     url: Optional[str] = None  # URL for goto/navigation actions
     timeout: Optional[int] = None  # Timeout for wait actions
+    selection_mode: Optional[str] = None
     expected_result: Optional[str] = None
     test_case_group: Optional[str] = None
     test_case_type: Optional[str] = None
@@ -98,10 +114,14 @@ class TestStepCreateNew(BaseModel):
     step_number: int
     action: str
     description: Optional[str] = None
+    node_identifier: Optional[str] = None
     selector: Optional[str] = None
+    key: Optional[str] = None
+    keys: Optional[str] = None
     value: Optional[str] = None
     url: Optional[str] = None  # URL for goto/navigation actions
     timeout: Optional[int] = None  # Timeout for wait actions
+    selection_mode: Optional[str] = None
     expected_result: Optional[str] = None
     test_case_group: Optional[str] = None
     test_case_type: Optional[str] = None
@@ -129,10 +149,16 @@ class TestStepResponse(BaseModel):
     step_number: int
     action: str
     description: Optional[str]
+    node_identifier: Optional[str] = None
+    source_identifier: Optional[str] = None
+    target_identifier: Optional[str] = None
     selector: Optional[str]
+    key: Optional[str] = None
+    keys: Optional[str] = None
     value: Optional[str]
     url: Optional[str] = None  # URL for goto/navigation actions
     timeout: Optional[int] = None  # Timeout for wait actions
+    selection_mode: Optional[str] = None
     expected_result: Optional[str]
     actual_result: Optional[str]
     status: str

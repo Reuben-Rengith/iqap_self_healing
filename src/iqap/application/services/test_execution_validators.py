@@ -285,6 +285,28 @@ def is_toggle_expand_click(action: str, selector: str, description: str) -> dict
     # If the description says the element is INSIDE something expanded, this is NOT a toggle click
     if is_inside_expanded_context:
         return {"is_toggle": False, "expected_elements": []}
+
+    inspector_toggle_tokens = (
+        "expand-btn",
+        "toggle-btn",
+        "inspector-expand-button",
+        "expand_button",
+        "toggle_button",
+    )
+    dropdown_field_tokens = ("dropdown", "drop down", "drop-down")
+    inspector_panel_phrases = (
+        "inspector expand",
+        "expand inspector",
+        "expand the inspector",
+        "expand the panel",
+        "expand panel",
+        "inspector panel button",
+        "inspector expander",
+    )
+    if any(token in selector_lower for token in inspector_toggle_tokens):
+        if any(token in description_lower for token in dropdown_field_tokens):
+            if not any(phrase in description_lower for phrase in inspector_panel_phrases):
+                return {"is_toggle": False, "expected_elements": []}
     
     # Inspector/Details panel toggle patterns
     toggle_patterns = [

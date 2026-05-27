@@ -231,6 +231,8 @@ class TestGenerationPrompts:
             base_prompt += TestGenerationPrompts._get_prescriptive_examples_prompt()
         else:
             base_prompt += TestGenerationPrompts._get_exploratory_examples_prompt()
+            if TestGenerationPrompts._is_minimal_user_prompt(prompt):
+                base_prompt += TestGenerationPrompts._get_minimal_instruction_expansion_prompt()
         
         base_prompt += "\n\n" + "=" * 80
         base_prompt += "\nFINAL OUTPUT RULE — BATCH (ONE-SHOT) GENERATION (READ LAST)"
@@ -251,6 +253,17 @@ class TestGenerationPrompts:
         base_prompt += "\n"
         base_prompt += "\nFor login flows or any multi-step user story, put EVERY action as its own"
         base_prompt += "\nobject in the SAME \"steps\" array (or inside one test case's \"steps\")."
+        if mode == "exploratory":
+            base_prompt += "\n"
+            base_prompt += "\nEXPLORATORY MODE (this request):"
+            base_prompt += '\n- Root MUST be {"test_cases": [...]} with 6-10 objects — NOT a single "steps" array.'
+            base_prompt += "\n- Each test case is a separate scenario (positive, negative, boundary, security, etc.)."
+            base_prompt += "\n- Do NOT collapse everything into one happy-path test case."
+        else:
+            base_prompt += "\n"
+            base_prompt += "\nPRESCRIPTIVE MODE (this request):"
+            base_prompt += '\n- Root MUST be {"test_cases": [...]} with exactly ONE test case.'
+            base_prompt += "\n- Put every user-specified action in that case's \"steps\" array in order."
         base_prompt += "\n" + "=" * 80
         
         return base_prompt
@@ -454,14 +467,15 @@ RULES:
    - If you use a selector NOT in the list above, the test WILL FAIL
    - Example hallucinations to AVOID: [title="Zoom"], [title="Settings"], random IDs
    - If no matching element exists, use text-based selector: text="ButtonName"
-4. For canvas/diagram elements (Fields, Palette, Characteristic, etc.), use gojs_click, gojs_drag, gojs_scroll_palette, or gojs_scroll_canvas
+4. For canvas/diagram elements (Fields, Palette, Characteristic, etc.), use gojs_click, gojs_drag, gojs_scroll_palette, gojs_scroll_canvas, or gojs_clear_selection
 5. For scrolling within PALETTE (side panel) to find elements, use gojs_scroll_palette. For scrolling the MAIN CANVAS to find elements, use gojs_scroll_canvas.
-6. For regular UI elements (buttons, inputs, links), use click/type/etc.
-7. SKIP contextual/descriptive lines - lines like "In the Add Node dialog:" or "Within the form:" are NOT actions!
+6. For keyboard shortcuts, use press_key or press_key_combination. Example: Ctrl+C -> {{"action": "press_key_combination", "keys": "Control+C", "description": "Press Ctrl+C to copy the current selection"}}
+7. For regular UI elements (buttons, inputs, links), use click/type/etc.
+8. SKIP contextual/descriptive lines - lines like "In the Add Node dialog:" or "Within the form:" are NOT actions!
    - These are section headers that provide context, NOT executable steps
    - If the instruction is just describing WHERE you are (dialog, form, popup), return: {{"action": "SKIP", "reason": "Contextual description, not an action"}}
    - Real actions START with verbs: Click, Type, Enter, Select, Drag, Wait, etc.
-8. FIX TYPOS in instructions - interpret misspelled action verbs correctly:
+9. FIX TYPOS in instructions - interpret misspelled action verbs correctly:
    - "Double lick" or "Doublelick" → Double click
    - "Clik" or "Clck" → Click
    - "Duble click" → Double click
@@ -470,6 +484,8 @@ RULES:
 
 SELECTOR MATCHING:
 - "Click 'X' in Canvas" or "Click 'X' in canvas" → {{"action": "gojs_click", "node_identifier": "X", "description": "Click X in canvas"}}
+- "Select 'X' inside the expanded 'Group Name'" → {{"action": "gojs_click", "node_identifier": "X", "description": "Select X inside the expanded Group Name"}}
+- "Select X inside the expanded Group Name" means a GoJS node selection in the canvas, NOT a checkbox click
 - "Click on 'Palette'" or "Click 'X' in palette" → {{"action": "gojs_click", "node_identifier": "X", "description": "Click X in palette"}}
 - "Drag 'X' from palette to 'Y'" → {{"action": "gojs_drag", "source_identifier": "X", "target_identifier": "Y", "source_type": "palette", "target_type": "canvas"}}
 - "Double click 'X'" → {{"action": "gojs_click", "node_identifier": "X", "click_type": "double", "description": "Double click X"}}
@@ -482,6 +498,12 @@ SELECTOR MATCHING:
 - "Scroll canvas to find 'X'" → {{"action": "gojs_scroll_canvas", "element_text": "X", "direction": "to_element", "description": "Scroll canvas to find X"}}
 - "Scroll to 'X' in canvas" → {{"action": "gojs_scroll_canvas", "element_text": "X", "direction": "to_element", "description": "Scroll canvas to find X"}}
 - "Scroll down in canvas" → {{"action": "gojs_scroll_canvas", "direction": "down", "description": "Scroll down in canvas"}}
+- "Clear canvas selection" / "Deselect all nodes" / "Deselect Fields" / "Click empty area in canvas" → {{"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}}
+- NEVER use gojs_click for deselect/clear/empty-area instructions - there is no node named "empty area"!
+- "Press Ctrl+C" / "Press Ctrl+C on the keyboard" / "Use keyboard shortcut Ctrl+C" → {{"action": "press_key_combination", "keys": "Control+C", "description": "Press Ctrl+C to copy the current selection"}}
+- "Press Ctrl+V" / "Press Ctrl+V on the keyboard" / "Use keyboard shortcut Ctrl+V" → {{"action": "press_key_combination", "keys": "Control+V", "description": "Press Ctrl+V to paste the current selection"}}
+- When selecting MULTIPLE GoJS nodes before copy: click the first node normally, then use gojs_click with "selection_mode": "add" for each additional node so the existing selection is preserved.
+- Example: {{"action": "gojs_click", "node_identifier": "Material Code", "selection_mode": "add", "description": "Ctrl+click Material Code inside the expanded Product Table 1 to add it to the current selection"}}
 - "Click Save button" → {{"action": "click", "selector": "[data-test-id='save-btn']", "description": "Click Save button"}}
 - "Type X in the Name field" → {{"action": "type", "selector": "[data-test-id='field-input']", "value": "X", "description": "Type X in Name field"}}
 - "Type X in the Description field" → {{"action": "type", "selector": "[data-test-id='inspector-description-input']", "value": "X", "description": "Type X in Description field"}}
@@ -659,7 +681,12 @@ Some buttons have different names in the UI vs DOM! Use these mappings:
 - "Undo" → [data-test-id="undo-btn"]
 - "Delete" → [data-test-id="delete-btn"]
 - "Cut" → [data-test-id="cut-btn"]
-- "Copy" → [data-test-id="copy-btn"]
+- "Copy" → [data-test-id="copy-btn"] ONLY when the user explicitly says to click the Copy button/icon
+
+KEYBOARD SHORTCUTS TAKE PRIORITY OVER TOOLBAR BUTTONS:
+- If the instruction says "Press Ctrl+C", "Ctrl+C", or "keyboard shortcut for copy" → use {{"action": "press_key_combination", "keys": "Control+C"}}
+- If the instruction says "Press Ctrl+V", "Ctrl+V", or "keyboard shortcut for paste" → use {{"action": "press_key_combination", "keys": "Control+V"}}
+- NEVER convert Ctrl+C / Ctrl+V instructions into click steps on copy/paste toolbar buttons
 
 CRITICAL: "Save and Activate" button often has title="Activate" in DOM!
   WRONG: text="Save and Activate" (this text may not exist!)
@@ -678,6 +705,7 @@ When instruction mentions MULTIPLE columns/checkboxes (e.g., "select Product Cod
 - Generate step for FIRST item only, using [title='Item Name'] format
 - The system will call again for next items with UNIQUE selectors for each
 - Each item MUST have its own unique [title='XXX'] selector matching its text
+- If these are GoJS canvas nodes that must stay selected together before copy/paste, keep the FIRST node as a normal gojs_click and set "selection_mode": "add" on the SECOND and later gojs_click steps
 - Example for "click Product Code, Material Code, Request Order":
   - First call: {{"action": "click", "selector": "[title='Product Code']", "description": "Select Product Code checkbox"}}
   - Second call: {{"action": "click", "selector": "[title='Material Code']", "description": "Select Material Code checkbox"}}
@@ -723,8 +751,14 @@ RESPONSE FORMAT (JSON only, no other text):
 
 {{"action": "<action>", "selector": "<selector>", "description": "<description>"}}
 
+OR for keyboard shortcuts:
+{{"action": "press_key", "key": "Enter", "description": "Press Enter"}}
+{{"action": "press_key_combination", "keys": "Control+C", "description": "Press Ctrl+C to copy the current selection"}}
+{{"action": "press_key_combination", "keys": "Control+V", "description": "Press Ctrl+V to paste the current selection"}}
+
 OR for canvas elements:
 {{"action": "gojs_click", "node_identifier": "<name>", "description": "<description>"}}
+{{"action": "gojs_click", "node_identifier": "<name>", "selection_mode": "add", "description": "Ctrl+click <name> to add it to the current selection"}}
 {{"action": "gojs_drag", "source_identifier": "<source>", "target_identifier": "<target>", "source_type": "palette", "target_type": "canvas", "description": "<description>"}}
 {{"action": "gojs_scroll_palette", "element_text": "<name>", "direction": "to_element", "description": "Scroll palette to find <name>"}}
 
@@ -775,6 +809,8 @@ WRONG: [role='button'] >> text=' 0', text='', [role='button'] >> text=''
    - User says "Save" → Use [data-test-id="save-btn"]
    - User says "Add button" (toolbar, to open dropdown) → Use [data-test-id="add-dropdown"] or [title="Add"]
    - User says "Add" or "click Add" (inside a dialog, after filling fields) → Use [data-test-id="submit-btn"]
+   - User says "Press Ctrl+C" / "Press Ctrl+V" → Use press_key_combination, NOT click
+   - User says "Copy button" / "Paste button" → click the actual toolbar button if it exists in DOM
    - WRONG: text="Save and Activate" when DOM has title="Activate"
    - RIGHT: [data-test-id="activate-btn"] (actual DOM selector)
    - ⚠️ CONTEXT MATTERS: [data-test-id="add-dropdown"] is for the TOOLBAR. [data-test-id="submit-btn"] is for DIALOG submit!
@@ -881,6 +917,11 @@ RESPONSE FORMAT (JSON only):
 CLICK (normal / long-running operations like Activate, Run, Historize):
 {{"action": "click", "selector": "[data-test-id='xxx']", "description": "Click X button"}}
 
+KEYBOARD SHORTCUTS:
+{{"action": "press_key", "key": "Enter", "description": "Press Enter"}}
+{{"action": "press_key_combination", "keys": "Control+C", "description": "Press Ctrl+C to copy the current selection"}}
+{{"action": "press_key_combination", "keys": "Control+V", "description": "Press Ctrl+V to paste the current selection"}}
+
 CLICK NEW TAB (ONLY when instruction explicitly mentions opening new tab/popup):
 {{"action": "click_new_tab", "selector": "[data-test-id='xxx']", "description": "Click X and switch to new tab"}}
 
@@ -895,6 +936,7 @@ SCROLL CANVAS (to find hidden elements in main canvas/diagram):
 
 GOJS CLICK (canvas/palette elements):
 {{"action": "gojs_click", "node_identifier": "Element Name", "description": "Click Element in canvas/palette"}}
+{{"action": "gojs_click", "node_identifier": "Element Name", "selection_mode": "add", "description": "Ctrl+click Element Name to add it to the current selection"}}
 
 DONE:
 {{"action": "DONE"}}
@@ -957,6 +999,13 @@ Generate the NEXT step now (JSON only):"""
         ]
         exploratory_score = sum(1 for keyword in exploratory_keywords if keyword in prompt_lower)
         
+        # User gave exact credentials/values to type — one scripted flow, not a suite
+        if re.search(
+            r"(username|user\s*name|password|email)\s+(as|is|=|:)\s*\S+",
+            prompt_lower,
+        ):
+            return "prescriptive"
+
         # Decision logic
         # If we have multiple action verbs and prescriptive patterns, it's prescriptive
         if action_count >= 2 and prescriptive_score >= 1:
@@ -977,6 +1026,42 @@ Generate the NEXT step now (JSON only):"""
         
         # Default to exploratory for general/ambiguous prompts
         return "exploratory"
+
+    @staticmethod
+    def _is_minimal_user_prompt(prompt: str) -> bool:
+        """True when the user gave a short, vague natural-language goal (typical for non-experts)."""
+        if not prompt:
+            return True
+        stripped = prompt.strip()
+        if len(stripped) <= 120:
+            return True
+        lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+        return len(lines) == 1 and len(stripped) <= 220
+
+    @staticmethod
+    def _get_minimal_instruction_expansion_prompt() -> str:
+        """Extra guidance when users submit brief goals like 'check the login page'."""
+        return """
+
+================================================================================
+MINIMAL USER INSTRUCTION — YOU MUST EXPAND COVERAGE
+================================================================================
+The user gave a short, non-technical goal. They did NOT list scenarios to run.
+Infer a full QA suite from the page and goal. Return AT LEAST 6 test cases in
+"test_cases" (aim for 6-10). Each test case must be independent and runnable on
+its own (include navigation/login setup steps in every case that needs them).
+
+Cover a mix of:
+- Positive: valid credentials / happy path
+- Negative: wrong password, wrong username, both invalid
+- Boundary: empty username, empty password, both empty, very long inputs
+- Security: SQL injection or script-like strings in username/password fields
+- UI/state: submit without required fields, error messages visible after failure
+
+Do NOT return only one happy-path test case when the user says things like
+"check the login page", "test login", or "validate the form".
+================================================================================
+"""
     
     @staticmethod
     def _get_prescriptive_mode_prompt() -> str:
@@ -1014,6 +1099,10 @@ Canvas Scroll: gojs_scroll_canvas - Scroll within MAIN CANVAS (diagram area) to 
   Use when user says "scroll to find X in canvas" or "scroll down to find X" (referring to main diagram)
   IMPORTANT: Palette contains toolbox items (Fields, Characteristic, etc). Canvas contains the actual diagram nodes!
   Directions: "to_element" (find and scroll to element), "down", "up"
+Clear Selection: gojs_clear_selection - Deselect all nodes on the main canvas (NOT gojs_click!)
+  FORMAT: {"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}
+  Use for: "deselect", "clear selection", "click empty area in canvas", "unselect Fields", cleanup before palette drag
+  WRONG: {"action": "gojs_click", "node_identifier": "empty area"} ← WILL FAIL - no such node exists!
 
 SELECTOR RULES:
 1. PREFER selectors from provided page elements when available
@@ -1583,6 +1672,11 @@ WHEN TO USE gojs_scroll_canvas:
 - gojs_scroll_canvas = scrolls the MAIN CANVAS (diagram area with actual model nodes like Multilevel Rule, Join Rules)
 - If user says "scroll to find X in canvas" → use gojs_scroll_canvas (NOT gojs_scroll_palette!)
 - If user says "scroll to find X in palette" → use gojs_scroll_palette
+
+**CLEAR / DESELECT CANVAS SELECTION - Use gojs_clear_selection (NOT gojs_click!):**
+- "Clear canvas selection" / "Deselect all nodes" / "Deselect Fields" / "Click empty area in canvas" →
+  {"action": "gojs_clear_selection", "diagram_target": "canvas", "description": "Clear canvas selection"}
+- NEVER map deselect instructions to gojs_click with node_identifier "empty area" - that node does not exist!
 
 **AUTOMATIC SCROLL RULE FOR PALETTE ELEMENTS:**
 When user mentions clicking/dragging ANY element from palette (like 'Model Table', 'Characteristic', 'Key Figure', etc.),

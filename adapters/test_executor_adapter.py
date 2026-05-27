@@ -76,8 +76,12 @@ class TestExecutorAdapter:
             Fixed list of steps (may have some steps removed)
         """
         logger.info(f"VALIDATION STARTING - Checking {len(steps)} generated steps...")
+
+        from src.iqap.infrastructure.ai.utils.gojs_step_normalizer import normalize_gojs_selection_steps
+
+        steps = normalize_gojs_selection_steps(steps)
         
-        # First pass: Inject scroll steps before palette element clicks/drags
+        # Inject scroll steps before palette element clicks/drags
         steps = self._inject_palette_scroll_steps(steps)
         
         fixed_steps = []

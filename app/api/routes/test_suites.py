@@ -402,6 +402,15 @@ async def use_test_suite(
                 except (json.JSONDecodeError, TypeError):
                     return False
             return False
+
+        def parse_extra_params(extra_params_str):
+            if extra_params_str:
+                try:
+                    extra = json.loads(extra_params_str)
+                    return extra if isinstance(extra, dict) else {}
+                except (json.JSONDecodeError, TypeError):
+                    return {}
+            return {}
         
         step_responses = [
             TestStepResponse(
@@ -409,16 +418,23 @@ async def use_test_suite(
                 step_number=step.step_number,
                 action=step.action,
                 description=step.description,
+                node_identifier=parse_extra_params(step.extra_params).get('node_identifier'),
+                source_identifier=parse_extra_params(step.extra_params).get('source_identifier'),
+                target_identifier=parse_extra_params(step.extra_params).get('target_identifier'),
                 selector=step.selector,
+                key=parse_extra_params(step.extra_params).get('key'),
+                keys=parse_extra_params(step.extra_params).get('keys'),
                 value=step.value,
                 url=step.url,  # URL for goto/navigation actions
+                selection_mode=parse_extra_params(step.extra_params).get('selection_mode'),
                 expected_result=step.expected_result,
                 actual_result=step.actual_result,
                 status=step.status,
                 error_message=step.error_message,
                 execution_time_ms=step.execution_time_ms,
                 executed_at=step.executed_at,
-                is_prerequisite=parse_is_prerequisite(step.extra_params)
+                is_prerequisite=parse_is_prerequisite(step.extra_params),
+                extra_params=step.extra_params,
             ) for step in steps
         ]
         

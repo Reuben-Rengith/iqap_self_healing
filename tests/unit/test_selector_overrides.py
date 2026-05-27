@@ -76,6 +76,13 @@ class TestApplyNaturalLanguageSelectorOverride:
         )
         assert result == CH_PCODE_AG
 
+    def test_input_function_dropdown_not_mapped_to_inspector_expand_btn(self):
+        result = apply_natural_language_selector_override(
+            "Click on the 'Input Function' dropdown button in expander",
+            "[data-test-id='expand-btn']",
+        )
+        assert result == "text=Input Function"
+
 
 class TestGetInputFieldSelectorForContext:
     def test_modelling_name_field_returns_field_input(self):
