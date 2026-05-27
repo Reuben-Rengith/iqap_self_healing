@@ -276,6 +276,16 @@ NATURAL_LANGUAGE_SELECTOR_OVERRIDES = {
     "click fields drop down": "[data-test-id='multi-select-dropdown-button']",
     "the fields dropdown button in expander": "[data-test-id='multi-select-dropdown-button']",
     "the fields drop down button in expander": "[data-test-id='multi-select-dropdown-button']",
+
+    # MUI property dropdowns in inspector (Input Function, Output Function, etc.)
+    "input function dropdown button in expander": "text=Input Function",
+    "input function drop down button in expander": "text=Input Function",
+    "input function dropdown in expander": "text=Input Function",
+    "input function drop down in expander": "text=Input Function",
+    "'input function' dropdown button": "text=Input Function",
+    "click on the 'input function' dropdown": "text=Input Function",
+    "output function dropdown button in expander": "text=Output Function",
+    "output function dropdown in expander": "text=Output Function",
 }
 
 
@@ -412,6 +422,43 @@ def apply_natural_language_selector_override(
     """
     if not description:
         return current_selector
+
+    desc_lower = description.lower()
+
+    # Inspector panel expand/toggle buttons must not be used for field dropdowns.
+    # LLMs often pick expand-btn for "Input Function dropdown" — route to MUI label click.
+    inspector_toggle_tokens = (
+        "expand-btn",
+        "toggle-btn",
+        "inspector-expand-button",
+        "expand_button",
+        "toggle_button",
+    )
+    dropdown_field_tokens = ("dropdown", "drop down", "drop-down")
+    inspector_panel_phrases = (
+        "inspector expand",
+        "expand inspector",
+        "expand the inspector",
+        "expand the panel",
+        "expand panel",
+        "inspector panel button",
+        "inspector expander",
+    )
+    if current_selector and any(token in current_selector.lower() for token in inspector_toggle_tokens):
+        if any(token in desc_lower for token in dropdown_field_tokens):
+            if not any(phrase in desc_lower for phrase in inspector_panel_phrases):
+                if "input function" in desc_lower:
+                    logger.info(
+                        "SELECTOR OVERRIDE: Input Function dropdown mis-mapped to inspector toggle; "
+                        "using text=Input Function"
+                    )
+                    return "text=Input Function"
+                if "output function" in desc_lower:
+                    logger.info(
+                        "SELECTOR OVERRIDE: Output Function dropdown mis-mapped to inspector toggle; "
+                        "using text=Output Function"
+                    )
+                    return "text=Output Function"
 
     ag_grid_context = _is_ag_grid_row_dialog_context(description)
 
@@ -816,6 +863,255 @@ class BaseLLMProvider(ILLMProvider):
             logger.info(f"Applied {fixed_count} natural language selector override(s)")
         
         return steps
+
+    @staticmethod
+    def _mentions_shortcut(text: Optional[str], shortcuts: tuple[str, ...]) -> bool:
+        """Return True when text contains any keyboard shortcut spelling."""
+        if not text:
+            return False
+
+        text_lower = text.lower()
+        return any(shortcut in text_lower for shortcut in shortcuts)
+
+    @staticmethod
+    def _step_targets_toolbar_button(step: Dict[str, Any], button_name: str, selector_token: str) -> bool:
+        """Detect LLM output that clicked a toolbar button instead of using a shortcut."""
+        if str(step.get("action", "")).lower() != "click":
+            return False
+
+        selector = (step.get("selector") or "").lower()
+        description = (step.get("description") or "").lower()
+        return selector_token in selector or f"{button_name} button" in description
+
+    @staticmethod
+    def _mentions_copy_intent(text: Optional[str]) -> bool:
+        """Detect natural-language copy intent without requiring keyboard jargon."""
+        if not text:
+            return False
+        text_lower = text.lower()
+        return bool(
+            re.search(r"\b(copy|copied|duplicate|duplicated|clone|cloned)\b", text_lower)
+            and not re.search(r"\bcopy\s+button\b", text_lower)
+        )
+
+    @staticmethod
+    def _mentions_paste_intent(text: Optional[str]) -> bool:
+        """Detect natural-language paste intent without requiring keyboard jargon."""
+        if not text:
+            return False
+        text_lower = text.lower()
+        return bool(
+            re.search(r"\b(paste|pasted|insert\s+copied|drop\s+copied)\b", text_lower)
+            and not re.search(r"\bpaste\s+button\b", text_lower)
+        )
+
+    @staticmethod
+    def _requests_toolbar_button(text: Optional[str], button_name: str) -> bool:
+        """True when prompt explicitly asks to click a toolbar copy/paste button."""
+        if not text:
+            return False
+        text_lower = text.lower()
+        return bool(
+            re.search(rf"\b(click|tap|press)\s+(?:the\s+)?{button_name}\s+button\b", text_lower)
+            or re.search(rf"\b{button_name}\s+button\s+in\s+(?:the\s+)?toolbar\b", text_lower)
+        )
+
+    def _normalize_keyboard_shortcut_steps(
+        self,
+        steps: List[Dict[str, Any]],
+        user_prompt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Rewrite mistaken toolbar click steps into keyboard shortcut actions.
+
+        The execution layer already supports `press_key_combination`, but some LLM
+        generations still map Ctrl+C/Ctrl+V to copy/paste toolbar buttons. This
+        post-processing keeps the generated suite aligned with the user's intent.
+        """
+        if not steps:
+            return steps
+
+        copy_shortcuts = (
+            "ctrl+c",
+            "ctrl + c",
+            "ctrl c",
+            "control+c",
+            "control + c",
+            "control c",
+        )
+        paste_shortcuts = (
+            "ctrl+v",
+            "ctrl + v",
+            "ctrl v",
+            "control+v",
+            "control + v",
+            "control v",
+        )
+
+        prompt_requests_copy_shortcut = self._mentions_shortcut(user_prompt, copy_shortcuts)
+        prompt_requests_paste_shortcut = self._mentions_shortcut(user_prompt, paste_shortcuts)
+        prompt_requests_copy_intent = self._mentions_copy_intent(user_prompt)
+        prompt_requests_paste_intent = self._mentions_paste_intent(user_prompt)
+        prompt_requests_copy_button = self._requests_toolbar_button(user_prompt, "copy")
+        prompt_requests_paste_button = self._requests_toolbar_button(user_prompt, "paste")
+
+        normalized_steps: List[Dict[str, Any]] = []
+        rewrite_count = 0
+
+        for step in steps:
+            description = step.get("description") or ""
+            step_mentions_copy_shortcut = self._mentions_shortcut(description, copy_shortcuts)
+            step_mentions_paste_shortcut = self._mentions_shortcut(description, paste_shortcuts)
+            step_mentions_copy_intent = self._mentions_copy_intent(description)
+            step_mentions_paste_intent = self._mentions_paste_intent(description)
+            clicks_copy_toolbar = self._step_targets_toolbar_button(step, "copy", "copy-btn")
+            clicks_paste_toolbar = self._step_targets_toolbar_button(step, "paste", "paste-btn")
+
+            shortcut_keys: Optional[str] = None
+            shortcut_description: Optional[str] = None
+
+            rewrite_copy = (
+                clicks_copy_toolbar
+                and not prompt_requests_copy_button
+                and (
+                    step_mentions_copy_shortcut
+                    or step_mentions_copy_intent
+                    or prompt_requests_copy_shortcut
+                    or prompt_requests_copy_intent
+                )
+            )
+            rewrite_paste = (
+                clicks_paste_toolbar
+                and not prompt_requests_paste_button
+                and (
+                    step_mentions_paste_shortcut
+                    or step_mentions_paste_intent
+                    or prompt_requests_paste_shortcut
+                    or prompt_requests_paste_intent
+                )
+            )
+
+            if rewrite_copy:
+                shortcut_keys = "Control+C"
+                shortcut_description = (
+                    "Press Ctrl+C to copy the current selection"
+                    if (step_mentions_copy_shortcut or prompt_requests_copy_shortcut)
+                    else "Copy the current selection"
+                )
+            elif rewrite_paste:
+                shortcut_keys = "Control+V"
+                shortcut_description = (
+                    "Press Ctrl+V to paste the current selection"
+                    if (step_mentions_paste_shortcut or prompt_requests_paste_shortcut)
+                    else "Paste the current selection"
+                )
+
+            if shortcut_keys:
+                rewritten_step = step.copy()
+                rewritten_step["action"] = "press_key_combination"
+                rewritten_step["keys"] = shortcut_keys
+                rewritten_step["value"] = shortcut_keys
+                rewritten_step["description"] = shortcut_description
+                for field in ("selector", "url", "timeout", "tab_index"):
+                    rewritten_step.pop(field, None)
+                normalized_steps.append(rewritten_step)
+                rewrite_count += 1
+                continue
+
+            normalized_steps.append(step)
+
+        if rewrite_count > 0:
+            logger.info(f"Rewrote {rewrite_count} keyboard shortcut step(s) from toolbar clicks")
+
+        return normalized_steps
+
+    @staticmethod
+    def _extract_gojs_node_identifier_from_description(description: Optional[str]) -> Optional[str]:
+        """Best-effort extraction of a GoJS node name from step description text."""
+        if not description:
+            return None
+
+        quoted_target_patterns = [
+            r"[Cc]lick\s+(?:on\s+)?(?:the\s+)?['\"]([^'\"]+)['\"]",
+            r"[Ss]elect\s+(?:the\s+)?['\"]([^'\"]+)['\"]",
+            r"[Cc]hoose\s+(?:the\s+)?['\"]([^'\"]+)['\"]",
+            r"[Cc]trl[-\s]*click\s+(?:on\s+)?(?:the\s+)?['\"]([^'\"]+)['\"]",
+        ]
+        for pattern in quoted_target_patterns:
+            quoted_match = re.search(pattern, description)
+            if quoted_match:
+                return quoted_match.group(1).strip()
+
+        patterns = [
+            r"[Cc]lick\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+node|\s+element|\s+button)?$",
+            r"[Ss]elect\s+(?:the\s+)?(.+?)(?:\s+node|\s+element|\s+checkbox)?$",
+            r"[Cc]hoose\s+(?:the\s+)?(.+?)(?:\s+node|\s+element)?$",
+            r"[Cc]trl[-\s]*click\s+(?:on\s+)?(?:the\s+)?(.+?)(?:\s+node|\s+element)?$",
+        ]
+        location_splits = [' inside ', ' inside the ', ' within ', ' in ', ' from ', ' on ', ' into ']
+
+        for pattern in patterns:
+            match = re.search(pattern, description.strip())
+            if not match:
+                continue
+
+            extracted = match.group(1).strip()
+            for split in location_splits:
+                lower = extracted.lower()
+                if split in lower:
+                    extracted = extracted[:lower.find(split)].strip()
+                    break
+
+            for suffix in [" checkbox", " node", " element", " from", " in", " on"]:
+                if extracted.lower().endswith(suffix):
+                    extracted = extracted[:-len(suffix)].strip()
+
+            if extracted:
+                return extracted
+
+        return None
+
+    @staticmethod
+    def _extract_expanded_group_context(description: Optional[str]) -> Optional[str]:
+        """Extract shared expanded-group context from step descriptions."""
+        if not description:
+            return None
+
+        patterns = [
+            r"(inside\s+(?:the\s+)?expanded\s+['\"][^'\"]+['\"])",
+            r"(within\s+(?:the\s+)?expanded\s+['\"][^'\"]+['\"])",
+            r"(in\s+(?:the\s+)?expanded\s+['\"][^'\"]+['\"])",
+            r"(inside\s+(?:the\s+)?expanded\s+[A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,5})",
+            r"(within\s+(?:the\s+)?expanded\s+[A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,5})",
+            r"(in\s+(?:the\s+)?expanded\s+[A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,5})",
+        ]
+
+        for pattern in patterns:
+            match = re.search(pattern, description, re.IGNORECASE)
+            if match:
+                return match.group(1).strip()
+        return None
+
+    @staticmethod
+    def _is_gojs_selection_step(step: Dict[str, Any]) -> bool:
+        """Detect selection-like steps that should target GoJS nodes."""
+        action = str(step.get("action", "")).lower()
+        description = str(step.get("description", "")).lower()
+        if action == "gojs_click":
+            return True
+        if action not in {"click", "select"}:
+            return False
+        return description.startswith(("select ", "click ", "choose ", "ctrl-click ", "ctrl click "))
+
+    def _normalize_gojs_selection_steps(
+        self,
+        steps: List[Dict[str, Any]],
+        user_prompt: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Delegate to shared GoJS step normalizer (batch parse and tests)."""
+        from ..utils.gojs_step_normalizer import normalize_gojs_selection_steps
+
+        return normalize_gojs_selection_steps(steps, user_prompt)
     
     @staticmethod
     def _coerce_generation_json_shape(parsed: Any) -> Any:
@@ -999,6 +1295,9 @@ class BaseLLMProvider(ILLMProvider):
                 
                 logger.info(f"{provider_name} generated {len(test_cases)} test cases with {len(all_steps)} total steps")
                 
+                all_steps = self._normalize_gojs_selection_steps(all_steps, user_prompt)
+                all_steps = self._normalize_keyboard_shortcut_steps(all_steps, user_prompt)
+
                 # CRITICAL VALIDATION: Check if LLM hallucinated selectors
                 # This catches when LLM invents selectors not in the scraped DOM
                 if page_elements and page_elements.get("elements"):
@@ -1041,6 +1340,8 @@ class BaseLLMProvider(ILLMProvider):
                     )
                 
                 logger.warning(f"{provider_name} returned legacy format - converting to test cases")
+                steps = self._normalize_gojs_selection_steps(steps, user_prompt)
+                steps = self._normalize_keyboard_shortcut_steps(steps, user_prompt)
                 
                 # Detect if this is prescriptive mode - if so, DON'T split into multiple test cases
                 is_prescriptive = False
@@ -1660,6 +1961,20 @@ class BaseLLMProvider(ILLMProvider):
                 # This catches selectors that don't exist in the DOM and corrects them
                 if step.get("selector") and step.get("action") in ["click", "type", "clear"]:
                     step = self._validate_and_correct_selector(step, page_elements, current_instruction or "")
+
+                # Progressive generation creates one step at a time; normalize with nearby
+                # completed steps and upcoming instructions so [title=...] DOM clicks become gojs_click.
+                from ..utils.gojs_step_normalizer import normalize_gojs_selection_steps
+
+                temp_steps = list(completed_steps) + [step]
+                if instruction_list is not None and current_instruction_index is not None:
+                    for peek_idx in range(
+                        current_instruction_index + 1,
+                        min(current_instruction_index + 3, len(instruction_list)),
+                    ):
+                        temp_steps.append({"description": instruction_list[peek_idx]})
+                normalized = normalize_gojs_selection_steps(temp_steps)
+                step = normalized[len(completed_steps)]
                 
                 logger.info(f"Generated step: {step.get('action')} - {step.get('selector', step.get('description', ''))[:50]}")
                 return step

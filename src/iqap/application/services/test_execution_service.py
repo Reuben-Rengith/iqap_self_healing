@@ -14,6 +14,7 @@ import asyncio
 import logging
 import re
 from typing import List, Dict, Any, Optional
+import re
 from datetime import datetime, UTC
 
 from src.iqap.infrastructure.automation.playwright import PlaywrightDriver
@@ -376,6 +377,37 @@ class TestExecutionService:
                             db=db
                         )
                     )
+
+    @staticmethod
+    def _extract_expanded_group_context(description: str) -> Optional[str]:
+        """Extract expanded-group context from gojs selection descriptions."""
+        if not description:
+            return None
+
+        patterns = [
+            r"inside\s+(?:the\s+)?expanded\s+['\"]([^'\"]+)['\"]",
+            r"within\s+(?:the\s+)?expanded\s+['\"]([^'\"]+)['\"]",
+            r"in\s+(?:the\s+)?expanded\s+['\"]([^'\"]+)['\"]",
+            r"inside\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=$|[.,])",
+            r"within\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=$|[.,])",
+            r"in\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=$|[.,])",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, description, re.IGNORECASE)
+            if match:
+                return match.group(1).strip()
+        return None
+
+    def _normalize_gojs_multiselect_steps_for_execution(self, steps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Preserve multiselect behavior for existing saved suites.
+
+        Delegates to shared logic that groups consecutive canvas node selections
+        even when only later steps mention the expanded group in their description.
+        """
+        from src.iqap.infrastructure.ai.utils.gojs_step_normalizer import infer_multiselect_selection_modes
+
+        return infer_multiselect_selection_modes(steps)
     
     async def _execute_playwright_test(
         self,
@@ -463,6 +495,15 @@ class TestExecutionService:
                 except Exception as e:
                     logger.debug("Could not load TestRun.target_url for goto fallback: %s", e)
             
+            # Execution-time normalization for regenerated / legacy suites.
+            from src.iqap.infrastructure.ai.utils.gojs_step_normalizer import normalize_gojs_selection_steps
+
+            for step in steps:
+                step["_display_description"] = step.get("description")
+
+            steps = normalize_gojs_selection_steps(steps)
+            steps = self._normalize_gojs_multiselect_steps_for_execution(steps)
+
             # Pre-execution validation: Check for duplicate selectors in type actions
             self._validate_test_steps(steps, test_run_id, db)
 
@@ -749,7 +790,7 @@ class TestExecutionService:
                             "step_number": actual_step_number,  # Use database step_number
                             "action": action,
                             "status": "running",
-                            "description": step.get("description"),
+                            "description": step.get("_display_description") or step.get("description"),
                             "test_case_group": step.get("test_case_group"),
                             "test_case_type": step.get("test_case_type")
                         }
@@ -1185,7 +1226,7 @@ class TestExecutionService:
                                 "success": result.success,
                                 "message": result.message,
                                 "screenshot": screenshot,
-                                "description": step.get("description"),
+                                "description": step.get("_display_description") or step.get("description"),
                                 "test_case_group": step.get("test_case_group"),
                                 "test_case_type": step.get("test_case_type")
                             }
@@ -1269,7 +1310,7 @@ class TestExecutionService:
                                 "status": "failed",
                                 "error_message": str(step_error),
                                 "screenshot": screenshot,
-                                "description": step.get("description"),
+                                "description": step.get("_display_description") or step.get("description"),
                                 "test_case_group": step.get("test_case_group"),
                                 "test_case_type": step.get("test_case_type")
                             }

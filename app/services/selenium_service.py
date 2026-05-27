@@ -463,21 +463,23 @@ class SeleniumService:
 
     def _sync_execute_press_key(self, step: TestStepStructured) -> None:
         """Press a key"""
-        if not step.selector or not step.value:
-            raise ValueError("Both selector and value are required for press_key action")
+        key_value = step.key or step.value
+        if not step.selector or not key_value:
+            raise ValueError("Both selector and key/value are required for press_key action")
 
         element = self._find_element(step.selector)
-        key = getattr(Keys, step.value.upper(), step.value)
+        key = getattr(Keys, key_value.upper(), key_value)
         element.send_keys(key)
-        logger.info(f"Pressed key '{step.value}' on {step.selector}")
+        logger.info(f"Pressed key '{key_value}' on {step.selector}")
 
     def _sync_execute_press_key_combination(self, step: TestStepStructured) -> None:
         """Press key combination"""
-        if not step.value:
-            raise ValueError("Value is required for press_key_combination action")
+        combo_value = step.keys or step.value
+        if not combo_value:
+            raise ValueError("keys/value is required for press_key_combination action")
 
         # Parse key combination (e.g., "Control+A")
-        keys = step.value.split("+")
+        keys = combo_value.split("+")
         action = ActionChains(self.driver)
 
         for key in keys:

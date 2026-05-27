@@ -6,10 +6,13 @@ These actions use the GoJS JavaScript API to interact with diagram nodes.
 """
 import time
 import logging
+import re
 from typing import Any, Optional
 from playwright.sync_api import Page
 
 from ...interfaces import IBrowserAction, ActionResult
+from src.iqap.infrastructure.ai.utils.gojs_step_normalizer import normalize_expanded_group_name
+from src.iqap.infrastructure.automation.gojs_clipboard import store_canvas_multiselect_keys
 
 
 logger = logging.getLogger(__name__)
@@ -29,6 +32,7 @@ class GoJSClickNodeAction(IBrowserAction):
         diagram_variable: JavaScript variable name for the diagram (default: auto-detect)
         match_by: How to match - 'key', 'text', 'contains' (default: 'text')
         click_type: 'single', 'double', or 'right' (default: 'single')
+        selection_mode: 'replace' (default) or 'add' for Ctrl-click style multi-select
     
     Example:
         action.execute(page, node_identifier="Fields", match_by="text")
@@ -95,6 +99,44 @@ class GoJSClickNodeAction(IBrowserAction):
         
         return None
     
+    def _execution_description(self, description: str, **kwargs: Any) -> str:
+        """Build execution-only description including borrowed expanded-group context."""
+        borrowed = kwargs.get("expanded_group_context")
+        if borrowed and borrowed.lower() not in (description or "").lower():
+            return f"{(description or '').strip()} {borrowed}".strip()
+        return description or ""
+
+    @staticmethod
+    def _is_explicit_copy_step(description: str, action: str = "") -> bool:
+        desc_lower = (description or "").lower()
+        if str(action).lower() == "press_key_combination":
+            return "ctrl+c" in desc_lower or "control+c" in desc_lower
+        if re.search(r"\b(ctrl\+c|ctrl\s+c|control\+c|control\s+c)\b", desc_lower):
+            return True
+        if re.search(r"\b(duplicate|duplicated|clone|cloned)\b", desc_lower):
+            return True
+        if desc_lower.startswith(("select ", "click ", "choose ", "ctrl-click ", "ctrl click ")):
+            return bool(
+                re.search(
+                    r"\b(copy|copied|duplicate|duplicated|clone|cloned)\s+(the\s+)?(selected|selection|nodes|elements)\b",
+                    desc_lower,
+                )
+            )
+        return bool(re.search(r"\b(copy|copied|duplicate|duplicated|clone|cloned)\b", desc_lower))
+
+    @staticmethod
+    def _is_explicit_paste_step(description: str, action: str = "") -> bool:
+        desc_lower = (description or "").lower()
+        if str(action).lower() == "press_key_combination":
+            return "ctrl+v" in desc_lower or "control+v" in desc_lower
+        if re.search(r"\b(ctrl\+v|ctrl\s+v|control\+v|control\s+v)\b", desc_lower):
+            return True
+        if re.search(r"\b(insert\s+copied|drop\s+copied)\b", desc_lower):
+            return True
+        if desc_lower.startswith(("select ", "click ", "choose ")):
+            return False
+        return bool(re.search(r"\bpaste\b", desc_lower))
+
     def _extract_parent_group_context(self, description: str) -> Optional[str]:
         """
         Extract parent group name from descriptions like:
@@ -125,10 +167,11 @@ class GoJSClickNodeAction(IBrowserAction):
             r"within\s+['\"]([^'\"]+)['\"]",
             # "in the expanded 'Group Name'" or "in expanded 'Group Name'"
             r"in\s+(?:the\s+)?expanded\s+['\"]([^'\"]+)['\"]",
-            # Pattern without quotes: "inside the expanded Model Views"
-            r"inside\s+(?:the\s+)?expanded\s+(\w+(?:\s+\w+)?)",
-            r"within\s+(?:the\s+)?expanded\s+(\w+(?:\s+\w+)?)",
-            r"in\s+(?:the\s+)?expanded\s+(\w+(?:\s+\w+)?)",
+            # Pattern without quotes: "inside the expanded Product Material Table 1"
+            # Allow multi-word names with digits and underscores, but stop at punctuation/end.
+            r"inside\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=\s+(?:to|in|for|and|with|from|by)\b|$|[.,])",
+            r"within\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=\s+(?:to|in|for|and|with|from|by)\b|$|[.,])",
+            r"in\s+(?:the\s+)?expanded\s+([A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,7})(?=\s+(?:to|in|for|and|with|from|by)\b|$|[.,])",
             # Without quotes or "expanded": "inside Join Rules", "inside Fields"
             # Matches group name at end of description (1-5 words after "inside")
             # Negative lookahead BEFORE optional "the" prevents matching "inside the expanded node"
@@ -150,7 +193,7 @@ class GoJSClickNodeAction(IBrowserAction):
                     'previous', 'above', 'last', 'same',  # relative references
                 }
                 if parent_group.lower() not in generic_terms:
-                    return parent_group
+                    return normalize_expanded_group_name(parent_group)
         
         return None
     
@@ -239,18 +282,21 @@ class GoJSClickNodeAction(IBrowserAction):
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         # ALWAYS get description for canvas vs palette detection
         description = kwargs.get('description', '')
-        desc_lower = description.lower() if description else ''
+        action_name = str(kwargs.get('action', '')).lower()
+        # Avoid passing description twice (positional + kwargs).
+        _ctx = kwargs.get("expanded_group_context")
+        execution_description = self._execution_description(description, expanded_group_context=_ctx)
+        desc_lower = execution_description.lower() if execution_description else ''
         start_time = time.time()
         
         # CRITICAL: Check for paste-only operations FIRST (before node_identifier extraction)
         # These operations just press Ctrl+V without needing a node to click
-        should_paste = 'paste' in desc_lower or 'ctrl+v' in desc_lower or 'ctrl v' in desc_lower
+        should_paste = self._is_explicit_paste_step(description, action_name)
         paste_without_clicking = False
         paste_destination = None
         
         if should_paste:
             # Check for destination patterns: "paste into X", "paste in X", "paste to X", etc.
-            import re
             dest_patterns = [
                 r'paste\s+(?:[\w\s]+\s+)?into\s+[\'"]?([^\'"]+)[\'"]?',  # paste X into Y or paste into Y
                 r'paste\s+(?:[\w\s]+\s+)?in\s+[\'"]?([^\'"]+)[\'"]?',    # paste X in Y or paste in Y
@@ -382,16 +428,35 @@ class GoJSClickNodeAction(IBrowserAction):
         diagram_var = kwargs.get('diagram_variable', None)
         match_by = kwargs.get('match_by', 'text')  # 'key', 'text', 'contains'
         click_type = kwargs.get('click_type', 'single')
+        selection_mode = str(kwargs.get('selection_mode', 'replace')).lower()
+
+        additive_selection_patterns = [
+            'ctrl+click',
+            'ctrl + click',
+            'ctrl click',
+            'control+click',
+            'control + click',
+            'control click',
+            'add to selection',
+        ]
+        add_to_selection = (
+            click_type == 'single' and (
+                selection_mode in {'add', 'append', 'multi', 'multi_select', 'additive'}
+                or any(pattern in desc_lower for pattern in additive_selection_patterns)
+            )
+        )
+        if add_to_selection:
+            logger.info("Additive GoJS selection requested - will preserve the existing selection")
         
         # NEW: Extract parent group context for context-aware searching
         # This ensures "Click 'Join' inside expanded 'Model Views'" finds the Join
         # that is a CHILD of Model Views, not some other Join node
-        parent_group_context = self._extract_parent_group_context(description)
+        parent_group_context = self._extract_parent_group_context(execution_description)
         if parent_group_context:
             logger.info(f" Context-aware search: looking for '{node_id}' inside parent group '{parent_group_context}'")
         
-        # NEW: Auto-detect copy action from description
-        should_copy = 'copy' in desc_lower or 'ctrl+c' in desc_lower or 'ctrl c' in desc_lower
+        # Auto-detect copy only on explicit copy steps (not borrowed selection context).
+        should_copy = self._is_explicit_copy_step(description, action_name)
         if should_copy:
             logger.info(f"Auto-detected COPY action from description - will press Ctrl+C after clicking")
         
@@ -603,6 +668,14 @@ class GoJSClickNodeAction(IBrowserAction):
                         logger.info(f"   Performing RIGHT-click at ({x}, {y})")
                         page.mouse.click(x, y, button='right')
                         click_desc = "Right-clicked"
+                    elif add_to_selection:
+                        logger.info(f"   Performing CTRL-click at ({x}, {y})")
+                        page.keyboard.down("Control")
+                        try:
+                            page.mouse.click(x, y)
+                        finally:
+                            page.keyboard.up("Control")
+                        click_desc = "Ctrl-clicked"
                     else:
                         logger.info(f"   Performing single click at ({x}, {y})")
                         page.mouse.click(x, y)
@@ -846,21 +919,74 @@ class GoJSClickNodeAction(IBrowserAction):
         # NOTE: GoJS API selection (diagram.select()) only changes selection state -
         # it does NOT trigger mouse events or interfere with subsequent drag operations.
         is_palette_node = 'palette' in diagram_name.lower() or diagram_name == 'canvas_0' or target_palette
-        
-        gojs_selection_succeeded = False
-        select_script = self._build_select_script(node_key)
-        try:
-            select_result = page.evaluate(select_script)
-            if select_result.get('selected'):
-                if is_palette_node:
-                    logger.info(f"   Palette node selected via GoJS API (visual highlight)")
+
+        if not add_to_selection and not is_palette_node and click_type == 'single':
+            desc_is_canvas_select = (
+                desc_lower.startswith('select ')
+                or desc_lower.startswith('click ')
+                or 'inside the expanded' in desc_lower
+                or 'within the expanded' in desc_lower
+            )
+            if desc_is_canvas_select and parent_group_context:
+                try:
+                    existing_selection_result = page.evaluate(
+                        self._build_get_selection_keys_for_node_script(node_key)
+                    )
+                    if existing_selection_result.get('success'):
+                        keys = [
+                            str(key)
+                            for key in (existing_selection_result.get('selectedKeys') or [])
+                            if key
+                        ]
+                        if keys and str(node_key) not in keys:
+                            add_to_selection = True
+                            logger.info(
+                                "Runtime multiselect: preserving existing selection %s while adding '%s'",
+                                keys,
+                                node_id,
+                            )
+                except Exception as runtime_multiselect_err:
+                    logger.debug(
+                        "Runtime multiselect inference skipped: %s",
+                        runtime_multiselect_err,
+                    )
+
+        existing_selection_keys: list[str] = []
+        if add_to_selection and not is_palette_node:
+            try:
+                existing_selection_result = page.evaluate(self._build_get_selection_keys_for_node_script(node_key))
+                if existing_selection_result.get('success'):
+                    existing_selection_keys = [
+                        str(key) for key in (existing_selection_result.get('selectedKeys') or []) if key
+                    ]
+                    logger.info(f"   Existing selection before Ctrl-click: {existing_selection_keys or 'none'}")
                 else:
-                    logger.info(f"   Canvas node selected via GoJS API")
-                gojs_selection_succeeded = True
-            else:
-                logger.warning(f"   GoJS API selection failed: {select_result.get('reason', select_result.get('error', 'unknown'))}")
-        except Exception as e:
-            logger.warning(f"   GoJS API selection threw exception: {e}")
+                    logger.warning(
+                        "   Could not capture existing GoJS selection before Ctrl-click: "
+                        f"{existing_selection_result.get('reason', existing_selection_result.get('error', 'unknown'))}"
+                    )
+            except Exception as existing_selection_err:
+                logger.warning(
+                    f"   Failed to capture existing GoJS selection before Ctrl-click: {existing_selection_err}"
+                )
+
+        gojs_selection_succeeded = False
+        if add_to_selection:
+            logger.info("   Skipping GoJS API pre-selection for additive selection to avoid clearing/toggling the current selection")
+        else:
+            select_script = self._build_select_script(node_key)
+            try:
+                select_result = page.evaluate(select_script)
+                if select_result.get('selected'):
+                    if is_palette_node:
+                        logger.info(f"   Palette node selected via GoJS API (visual highlight)")
+                    else:
+                        logger.info(f"   Canvas node selected via GoJS API")
+                    gojs_selection_succeeded = True
+                else:
+                    logger.warning(f"   GoJS API selection failed: {select_result.get('reason', select_result.get('error', 'unknown'))}")
+            except Exception as e:
+                logger.warning(f"   GoJS API selection threw exception: {e}")
         
         click_desc = "Clicked"
         
@@ -1706,7 +1832,14 @@ class GoJSClickNodeAction(IBrowserAction):
                             # This ensures GoJS receives real browser events with isTrusted=true
                             # which properly triggers selection change handlers and inspector updates
                             logger.info(f"   Canvas accessible at click point - using NATIVE mouse.click() for proper GoJS event handling")
-                            page.mouse.click(page_x, page_y)
+                            if add_to_selection:
+                                page.keyboard.down("Control")
+                                try:
+                                    page.mouse.click(page_x, page_y)
+                                finally:
+                                    page.keyboard.up("Control")
+                            else:
+                                page.mouse.click(page_x, page_y)
                         else:
                             # Overlay is blocking the canvas - use JS dispatchEvent to bypass it
                             logger.info(f"   Overlay detected at click point ({elem_check.get('tag', '?')}), using JS dispatchEvent to bypass")
@@ -1768,7 +1901,8 @@ class GoJSClickNodeAction(IBrowserAction):
                                         screenX: x,
                                         screenY: y,
                                         button: 0,
-                                        buttons: 1
+                                        buttons: 1,
+                                        ctrlKey: !!coords.addToSelection
                                     };
                                     
                                     targetCanvas.dispatchEvent(new MouseEvent('mousedown', eventInit));
@@ -1778,18 +1912,32 @@ class GoJSClickNodeAction(IBrowserAction):
                                     console.log('Click events dispatched on canvas');
                                     return { success: true, canvasX: canvasX, canvasY: canvasY };
                                 }
-                                """, {"x": page_x, "y": page_y})
+                                """, {"x": page_x, "y": page_y, "addToSelection": add_to_selection})
                                 
                                 if js_click_result and js_click_result.get('success'):
                                     logger.info(f"   JavaScript click dispatched on canvas at ({js_click_result.get('canvasX', 0):.0f}, {js_click_result.get('canvasY', 0):.0f})")
                                 else:
                                     logger.warning(f"   JS click failed ({js_click_result}), falling back to mouse.click()")
-                                    page.mouse.click(page_x, page_y)
+                                    if add_to_selection:
+                                        page.keyboard.down("Control")
+                                        try:
+                                            page.mouse.click(page_x, page_y)
+                                        finally:
+                                            page.keyboard.up("Control")
+                                    else:
+                                        page.mouse.click(page_x, page_y)
                             except Exception as js_err:
                                 logger.warning(f"   JS click error ({js_err}), falling back to mouse.click()")
-                                page.mouse.click(page_x, page_y)
+                                if add_to_selection:
+                                    page.keyboard.down("Control")
+                                    try:
+                                        page.mouse.click(page_x, page_y)
+                                    finally:
+                                        page.keyboard.up("Control")
+                                else:
+                                    page.mouse.click(page_x, page_y)
                         
-                        click_desc = "Clicked"
+                        click_desc = "Ctrl-clicked" if add_to_selection else "Clicked"
             else:
                 logger.warning(f"   Invalid coordinates ({page_x}, {page_y}), relying on GoJS API selection only")
         
@@ -1905,9 +2053,42 @@ class GoJSClickNodeAction(IBrowserAction):
                 # Wait a moment for GoJS to process the click
                 page.wait_for_timeout(200)
                 
-                # Verify node is actually selected in GoJS
+                expected_selection_keys = (
+                    list(dict.fromkeys([*existing_selection_keys, str(node_key)]))
+                    if add_to_selection else
+                    [str(node_key)]
+                )
+
+                if add_to_selection and expected_selection_keys:
+                    try:
+                        enforce_result = page.evaluate(
+                            self._build_select_multiple_script(expected_selection_keys)
+                        )
+                        if enforce_result.get("selected"):
+                            logger.info(
+                                "   Enforced additive selection via GoJS API: %s (count: %s)",
+                                enforce_result.get("foundKeys"),
+                                enforce_result.get("selectionCount"),
+                            )
+                            if (enforce_result.get("selectionCount") or 0) >= 2:
+                                store_canvas_multiselect_keys(page)
+                        else:
+                            logger.warning(
+                                "   Additive selection enforcement failed: %s",
+                                enforce_result,
+                            )
+                    except Exception as enforce_err:
+                        logger.warning(f"   Additive selection enforcement error: {enforce_err}")
+
+                # Verify node is actually selected in GoJS and, for additive selection,
+                # that the earlier selection set was preserved too.
                 verify_script = """
-                (nodeKey) => {
+                (params) => {
+                    const normalizeKey = (value) => value == null ? '' : String(value);
+                    const nodeKey = normalizeKey(params.nodeKey);
+                    const requiredSelectionKeys = Array.isArray(params.requiredSelectionKeys)
+                        ? params.requiredSelectionKeys.map(normalizeKey).filter(Boolean)
+                        : [];
                     const goLib = typeof go !== 'undefined' ? go : window.go;
                     if (!goLib) return { verified: false, reason: 'gojs_not_found' };
                     
@@ -1921,17 +2102,22 @@ class GoJSClickNodeAction(IBrowserAction):
                             
                             // Check if any node with this key is in the selection
                             let isSelected = false;
+                            const selectedKeys = [];
                             diagram.selection.each(part => {
-                                if (part.data && (part.data.key === nodeKey || part.key === nodeKey)) {
+                                const partKey = normalizeKey(part?.data?.key ?? part?.key);
+                                if (partKey) selectedKeys.push(partKey);
+                                if (partKey === nodeKey) {
                                     isSelected = true;
                                 }
                             });
+                            const missingSelectionKeys = requiredSelectionKeys.filter(key => !selectedKeys.includes(key));
                             
-                            if (isSelected) {
+                            if (isSelected && missingSelectionKeys.length === 0) {
                                 return { 
                                     verified: true, 
                                     selectionCount: diagram.selection.count,
-                                    diagramName: parentDiv.id || 'unknown'
+                                    diagramName: parentDiv.id || 'unknown',
+                                    selectedKeys: selectedKeys
                                 };
                             }
                             
@@ -1940,9 +2126,11 @@ class GoJSClickNodeAction(IBrowserAction):
                             if (node) {
                                 return { 
                                     verified: false, 
-                                    reason: 'node_found_but_not_selected',
+                                    reason: isSelected ? 'required_selection_missing' : 'node_found_but_not_selected',
                                     selectionCount: diagram.selection.count,
-                                    nodeExists: true
+                                    nodeExists: true,
+                                    missingSelectionKeys: missingSelectionKeys,
+                                    selectedKeys: selectedKeys
                                 };
                             }
                         } catch(e) {}
@@ -1950,7 +2138,11 @@ class GoJSClickNodeAction(IBrowserAction):
                     return { verified: false, reason: 'node_not_found_in_any_diagram' };
                 }
                 """
-                verify_result = page.evaluate(verify_script, node_key)
+                verify_payload = {
+                    "nodeKey": str(node_key),
+                    "requiredSelectionKeys": expected_selection_keys,
+                }
+                verify_result = page.evaluate(verify_script, verify_payload)
                 
                 if not verify_result.get('verified'):
                     reason = verify_result.get('reason', 'unknown')
@@ -1961,21 +2153,35 @@ class GoJSClickNodeAction(IBrowserAction):
                     # This commonly happens when the physical mouse click lands on a parent group
                     # background instead of the child node, causing GoJS to change the selection.
                     # The GoJS API selection is more reliable for nodes inside groups.
-                    if reason == 'node_found_but_not_selected':
+                    if reason in {'node_found_but_not_selected', 'required_selection_missing'}:
                         recovery_succeeded = False
                         
                         # Attempt recovery: re-select the node via GoJS API
-                        if gojs_selection_succeeded:
-                            logger.info(f"   Attempting recovery: re-selecting '{result.get('node_text', node_id)}' via GoJS API...")
+                        if gojs_selection_succeeded or add_to_selection:
+                            if add_to_selection:
+                                logger.info(
+                                    f"   Attempting recovery: restoring additive selection via GoJS API with keys {expected_selection_keys}..."
+                                )
+                            else:
+                                logger.info(f"   Attempting recovery: re-selecting '{result.get('node_text', node_id)}' via GoJS API...")
                             try:
-                                reselect_script = self._build_select_script(node_key)
+                                if add_to_selection:
+                                    reselect_script = self._build_select_multiple_script(expected_selection_keys)
+                                else:
+                                    reselect_script = self._build_select_script(node_key)
                                 reselect_result = page.evaluate(reselect_script)
                                 if reselect_result.get('selected'):
                                     # Verify again after re-selection
                                     page.wait_for_timeout(100)
-                                    reverify_result = page.evaluate(verify_script, node_key)
+                                    reverify_result = page.evaluate(verify_script, verify_payload)
                                     if reverify_result.get('verified'):
-                                        logger.info(f"   Recovery successful: re-selected '{result.get('node_text', node_id)}' via GoJS API (selection count: {reverify_result.get('selectionCount', 'unknown')})")
+                                        if add_to_selection:
+                                            logger.info(
+                                                "   Recovery successful: restored additive selection via GoJS API "
+                                                f"(selection count: {reverify_result.get('selectionCount', 'unknown')})"
+                                            )
+                                        else:
+                                            logger.info(f"   Recovery successful: re-selected '{result.get('node_text', node_id)}' via GoJS API (selection count: {reverify_result.get('selectionCount', 'unknown')})")
                                         recovery_succeeded = True
                                     else:
                                         logger.warning(f"   Recovery re-verification failed: {reverify_result}")
@@ -1997,7 +2203,13 @@ class GoJSClickNodeAction(IBrowserAction):
                                 execution_time_ms=execution_time_ms
                             )
                 else:
-                    logger.info(f"   POST-CLICK VERIFICATION: Node is selected (selection count: {verify_result.get('selectionCount', 'unknown')})")
+                    selection_count = verify_result.get("selectionCount") or 0
+                    logger.info(
+                        "   POST-CLICK VERIFICATION: Node is selected (selection count: %s)",
+                        selection_count,
+                    )
+                    if selection_count >= 2 and not is_palette_node:
+                        store_canvas_multiselect_keys(page)
             except Exception as verify_err:
                 logger.warning(f"   Post-click verification error: {verify_err}")
         
@@ -3122,12 +3334,53 @@ class GoJSClickNodeAction(IBrowserAction):
                 }}
                 
                 // Get the diagram's viewport bounds in document coordinates
-                const viewportBounds = targetDiagram.viewportBounds;
-                const nodeBounds = targetNode.actualBounds;
+                let viewportBounds = targetDiagram.viewportBounds;
+                let nodeBounds = targetNode.actualBounds;
+
+                // Expanded-group children can be partially visible while their center point
+                // sits outside the viewport. Treat any visible overlap as clickable and
+                // target the visible portion instead of requiring the center point.
+                const computeVisibleClickInfo = (bounds, viewport, fallbackPoint) => {{
+                    if (!bounds || !viewport || isNaN(bounds.x) || isNaN(bounds.y) || isNaN(bounds.width) || isNaN(bounds.height)) {{
+                        return {{ visible: false, clickPoint: fallbackPoint }};
+                    }}
+
+                    const boundsRight = bounds.x + bounds.width;
+                    const boundsBottom = bounds.y + bounds.height;
+                    const viewportRight = viewport.x + viewport.width;
+                    const viewportBottom = viewport.y + viewport.height;
+
+                    const overlapLeft = Math.max(bounds.x, viewport.x);
+                    const overlapTop = Math.max(bounds.y, viewport.y);
+                    const overlapRight = Math.min(boundsRight, viewportRight);
+                    const overlapBottom = Math.min(boundsBottom, viewportBottom);
+                    const overlapsViewport = overlapRight > overlapLeft && overlapBottom > overlapTop;
+
+                    if (overlapsViewport) {{
+                        return {{
+                            visible: true,
+                            clickPoint: new goLib.Point(
+                                (overlapLeft + overlapRight) / 2,
+                                (overlapTop + overlapBottom) / 2
+                            )
+                        }};
+                    }}
+
+                    return {{
+                        visible: viewport.containsPoint(fallbackPoint),
+                        clickPoint: fallbackPoint
+                    }};
+                }};
+
+                let clickLoc = loc;
+                const initialVisibility = !boundsNaN
+                    ? computeVisibleClickInfo(nodeBounds, viewportBounds, loc)
+                    : {{ visible: false, clickPoint: loc }};
                 
-                // Check if node center is within the diagram's visible viewport
+                // Check if any visible portion of the node is within the diagram viewport
                 // Only trust this if bounds are valid (not NaN)
-                let nodeVisibleInDiagram = !boundsNaN && viewportBounds.containsPoint(loc);
+                let nodeVisibleInDiagram = !boundsNaN && initialVisibility.visible;
+                clickLoc = initialVisibility.clickPoint || loc;
                 let scrolledIntoView = false;
                 
                 // If node is not visible in diagram viewport, try scrolling
@@ -3143,8 +3396,11 @@ class GoJSClickNodeAction(IBrowserAction):
                         }}
                         
                         // Re-check visibility after scroll
-                        const newViewportBounds = targetDiagram.viewportBounds;
-                        nodeVisibleInDiagram = newViewportBounds.containsPoint(loc);
+                        viewportBounds = targetDiagram.viewportBounds;
+                        nodeBounds = targetNode.actualBounds;
+                        const visibilityAfterScroll = computeVisibleClickInfo(nodeBounds, viewportBounds, loc);
+                        nodeVisibleInDiagram = visibilityAfterScroll.visible;
+                        clickLoc = visibilityAfterScroll.clickPoint || loc;
                     }} catch(scrollErr) {{
                         console.warn('GoJS scroll failed:', scrollErr);
                     }}
@@ -3155,7 +3411,7 @@ class GoJSClickNodeAction(IBrowserAction):
                 
                 // Calculate view coordinates
                 const rect = canvas.getBoundingClientRect();
-                const docPoint = targetDiagram.transformDocToView(loc);
+                const docPoint = targetDiagram.transformDocToView(clickLoc);
                 
                 const pageX = rect.left + docPoint.x;
                 const pageY = rect.top + docPoint.y;
@@ -3169,7 +3425,7 @@ class GoJSClickNodeAction(IBrowserAction):
                 // Get additional visibility info
                 const viewportY = viewportBounds.y;
                 const viewportHeight = viewportBounds.height;
-                const nodeY = loc.y;
+                const nodeY = clickLoc.y;
                 
                 return {{
                     found: true,
@@ -3199,12 +3455,13 @@ class GoJSClickNodeAction(IBrowserAction):
         }}
         """
     
-    def _build_select_script(self, node_key: str) -> str:
+    def _build_select_script(self, node_key: str, clear_selection: bool = True) -> str:
         """Build the JavaScript to select a node via GoJS API."""
         return f"""
         () => {{
             try {{
                 const nodeKey = {repr(node_key)};
+                const clearSelection = {str(clear_selection).lower()};
                 
                 let goLib = null;
                 if (typeof go !== 'undefined') goLib = go;
@@ -3228,7 +3485,9 @@ class GoJSClickNodeAction(IBrowserAction):
                                 
                                 if (node) {{
                                     diagram.startTransaction('select');
-                                    diagram.clearSelection();
+                                    if (clearSelection) {{
+                                        diagram.clearSelection();
+                                    }}
                                     diagram.select(node);
                                     diagram.commitTransaction('select');
                                     return {{ selected: true, key: nodeKey, method: 'gojs_api' }};
@@ -3239,6 +3498,141 @@ class GoJSClickNodeAction(IBrowserAction):
                 }}
                 return {{ selected: false, reason: 'Node not found in any diagram' }};
             }} catch(e) {{
+                return {{ selected: false, error: e.toString() }};
+            }}
+        }}
+        """
+
+    def _build_get_selection_keys_for_node_script(self, node_key: str) -> str:
+        """Capture the current selection from the diagram that contains the target node."""
+        return f"""
+        () => {{
+            try {{
+                const nodeKey = {repr(node_key)};
+                let goLib = null;
+                if (typeof go !== 'undefined') goLib = go;
+                else if (typeof window.go !== 'undefined') goLib = window.go;
+
+                if (!goLib) return {{ success: false, reason: 'GoJS library not found', selectedKeys: [] }};
+
+                const canvases = document.querySelectorAll('canvas');
+                for (const canvas of canvases) {{
+                    const parentDiv = canvas.parentElement;
+                    if (!parentDiv) continue;
+
+                    try {{
+                        const diagram = goLib.Diagram.fromDiv(parentDiv);
+                        if (!diagram) continue;
+
+                        let node = diagram.findNodeForKey(nodeKey);
+                        if (!node) {{
+                            diagram.nodes.each(n => {{
+                                if (!node && n.data && String(n.data.key) === String(nodeKey)) node = n;
+                            }});
+                        }}
+
+                        if (!node) continue;
+
+                        const selectedKeys = [];
+                        diagram.selection.each(part => {{
+                            const key = part && part.data && part.data.key != null
+                                ? String(part.data.key)
+                                : (part && part.key != null ? String(part.key) : '');
+                            if (key) selectedKeys.push(key);
+                        }});
+
+                        return {{
+                            success: true,
+                            selectedKeys: selectedKeys,
+                            diagramName: parentDiv.id || 'unknown'
+                        }};
+                    }} catch (e) {{}}
+                }}
+
+                return {{ success: false, reason: 'Target node diagram not found', selectedKeys: [] }};
+            }} catch (e) {{
+                return {{ success: false, error: e.toString(), selectedKeys: [] }};
+            }}
+        }}
+        """
+
+    def _build_select_multiple_script(self, node_keys: list[str], clear_selection: bool = True) -> str:
+        """Build the JavaScript to restore a multi-node selection via GoJS API."""
+        return f"""
+        () => {{
+            try {{
+                const nodeKeys = {repr(node_keys)};
+                const clearSelection = {str(clear_selection).lower()};
+                let goLib = null;
+                if (typeof go !== 'undefined') goLib = go;
+                else if (typeof window.go !== 'undefined') goLib = window.go;
+
+                if (!goLib) return {{ selected: false, reason: 'GoJS library not found' }};
+
+                const normalizeKey = (value) => value == null ? '' : String(value);
+                const normalizedKeys = nodeKeys.map(normalizeKey).filter(Boolean);
+                if (!normalizedKeys.length) return {{ selected: false, reason: 'No node keys provided' }};
+
+                const canvases = document.querySelectorAll('canvas');
+                for (const canvas of canvases) {{
+                    const parentDiv = canvas.parentElement;
+                    if (!parentDiv) continue;
+
+                    try {{
+                        const diagram = goLib.Diagram.fromDiv(parentDiv);
+                        if (!diagram) continue;
+
+                        let foundAnyNode = false;
+                        for (const targetKey of normalizedKeys) {{
+                            let node = diagram.findNodeForKey(targetKey);
+                            if (!node) {{
+                                diagram.nodes.each(n => {{
+                                    if (!node && n.data && normalizeKey(n.data.key) === targetKey) node = n;
+                                }});
+                            }}
+                            if (node) {{
+                                foundAnyNode = true;
+                                break;
+                            }}
+                        }}
+
+                        if (!foundAnyNode) continue;
+
+                        const foundKeys = [];
+                        const missingKeys = [];
+                        diagram.startTransaction('selectMultiple');
+                        if (clearSelection) {{
+                            diagram.clearSelection();
+                        }}
+
+                        for (const targetKey of normalizedKeys) {{
+                            let node = diagram.findNodeForKey(targetKey);
+                            if (!node) {{
+                                diagram.nodes.each(n => {{
+                                    if (!node && n.data && normalizeKey(n.data.key) === targetKey) node = n;
+                                }});
+                            }}
+                            if (node) {{
+                                node.isSelected = true;
+                                foundKeys.push(targetKey);
+                            }} else {{
+                                missingKeys.push(targetKey);
+                            }}
+                        }}
+                        diagram.commitTransaction('selectMultiple');
+
+                        return {{
+                            selected: foundKeys.length > 0,
+                            selectionCount: diagram.selection.count,
+                            foundKeys: foundKeys,
+                            missingKeys: missingKeys,
+                            diagramName: parentDiv.id || 'unknown'
+                        }};
+                    }} catch (e) {{}}
+                }}
+
+                return {{ selected: false, reason: 'Target diagram not found for selection restore' }};
+            }} catch (e) {{
                 return {{ selected: false, error: e.toString() }};
             }}
         }}

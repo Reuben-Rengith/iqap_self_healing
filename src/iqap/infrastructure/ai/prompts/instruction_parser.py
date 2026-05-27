@@ -11,6 +11,38 @@ from typing import List
 logger = logging.getLogger(__name__)
 
 
+def _extract_shared_trailing_context(items_str: str) -> tuple[str, str]:
+    """
+    Split a comma-separated item list from shared trailing context.
+
+    This fixes instructions like:
+    - "Select Product Code, Material Code, Request Order inside the expanded 'Product Table 1'"
+      so the trailing group context is preserved for ALL expanded items.
+    """
+    if not items_str:
+        return items_str, ""
+
+    context_patterns = [
+        r"^(.*?)(\s+(?:inside|within|in)\s+(?:the\s+)?expanded\s+['\"][^'\"]+['\"])\s*$",
+        r"^(.*?)(\s+(?:inside|within|in)\s+(?:the\s+)?expanded\s+[A-Za-z0-9_]+(?:\s+[A-Za-z0-9_]+){0,5})\s*$",
+        r"^(.*?)(\s+(?:inside|within|in)\s+['\"][^'\"]+['\"])\s*$",
+        r"^(.*?)(\s+(?:inside|within|in|from|on)\s+(?:the\s+)?(?:canvas|palette))\s*$",
+        r"^(.*?)(\s+(?:in|from|on)\s+(?:the\s+)?(?:main\s+diagram|diagram\s+area|sidebar))\s*$",
+    ]
+
+    for pattern in context_patterns:
+        match = re.match(pattern, items_str, re.IGNORECASE)
+        if not match:
+            continue
+
+        list_part = match.group(1).strip().rstrip(",")
+        shared_context = match.group(2).strip()
+        if "," in list_part or " and " in list_part.lower():
+            return list_part, f" {shared_context}"
+
+    return items_str, ""
+
+
 def _expand_enter_as_instruction(instruction: str) -> List[str]:
     """
     Expand compound "enter X as Y and Z as W" instructions into separate type instructions.
@@ -174,6 +206,10 @@ def _expand_multi_item_instruction(instruction: str) -> List[str]:
                             if len(second_part.split()) > 1 and any(bp_word in second_part.lower() for bp_word in ['button', 'btn', 'link', 'icon']):
                                 return [instruction]
                 
+                # Preserve shared trailing context like:
+                # "A, B, C inside the expanded 'Group Name'"
+                items_part, shared_context = _extract_shared_trailing_context(items_part)
+
                 # Parse the items - split by comma and handle "and"
                 items = _parse_item_list(items_part)
                 
@@ -184,11 +220,11 @@ def _expand_multi_item_instruction(instruction: str) -> List[str]:
                         item = item.strip()
                         if item:
                             if prefix:
-                                expanded.append(f"{prefix}{item}{suffix_part}".strip())
+                                expanded.append(f"{prefix}{item}{suffix_part}{shared_context}".strip())
                             else:
                                 # Generic select pattern - reconstruct
                                 action_word = match.group(1).strip()
-                                expanded.append(f"{action_word}{item}{suffix_part}".strip())
+                                expanded.append(f"{action_word}{item}{suffix_part}{shared_context}".strip())
                     
                     if expanded:
                         logger.info(f"Expanded multi-item instruction into {len(expanded)} separate instructions:")
@@ -324,6 +360,7 @@ def parse_instructions_to_list(instructions: str) -> List[str]:
 __all__ = [
     "_expand_enter_as_instruction",
     "_expand_multi_item_instruction",
+    "_extract_shared_trailing_context",
     "_parse_item_list",
     "parse_instructions_to_list",
 ]

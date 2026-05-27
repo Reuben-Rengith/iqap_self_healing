@@ -10,6 +10,7 @@ from typing import Any
 from playwright.sync_api import Page
 
 from ...interfaces import IBrowserAction, ActionResult
+from ...gojs_clipboard import try_gojs_clipboard_via_keyboard
 
 
 logger = logging.getLogger(__name__)
@@ -1072,13 +1073,13 @@ class PressKeyAction(IBrowserAction):
     """Press a keyboard key."""
     
     def validate_parameters(self, **kwargs: Any) -> None:
-        if 'key' not in kwargs:
-            raise ValueError("PressKeyAction requires 'key' parameter")
+        if 'key' not in kwargs and 'value' not in kwargs:
+            raise ValueError("PressKeyAction requires 'key' or 'value' parameter")
     
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         self.validate_parameters(**kwargs)
         
-        key = kwargs['key']
+        key = kwargs.get('key') or kwargs.get('value')
         selector = kwargs.get('selector')  # Optional: focus element first
         start_time = time.time()
         
@@ -1109,18 +1110,41 @@ class PressKeyComboAction(IBrowserAction):
     """Press a key combination (e.g., Ctrl+A, Shift+Tab)."""
     
     def validate_parameters(self, **kwargs: Any) -> None:
-        if 'keys' not in kwargs:
-            raise ValueError("PressKeyComboAction requires 'keys' parameter")
+        if 'keys' not in kwargs and 'value' not in kwargs:
+            raise ValueError("PressKeyComboAction requires 'keys' or 'value' parameter")
     
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         self.validate_parameters(**kwargs)
         
-        keys = kwargs['keys']  # e.g., "Control+A"
+        keys = kwargs.get('keys') or kwargs.get('value')  # e.g., "Control+A"
         selector = kwargs.get('selector')
         start_time = time.time()
         
         try:
             logger.info(f"Pressing key combination: {keys}")
+
+            gojs_result = try_gojs_clipboard_via_keyboard(page, keys, selector=selector)
+            if gojs_result is not None:
+                execution_time_ms = int((time.time() - start_time) * 1000)
+                if gojs_result.get("success"):
+                    operation = gojs_result.get("operation", "clipboard")
+                    gojs_data = gojs_result.get("gojs") or {}
+                    logger.info(
+                        "GoJS %s via API (%sms, diagram=%s)",
+                        operation,
+                        execution_time_ms,
+                        gojs_data.get("diagram"),
+                    )
+                    return ActionResult.success_result(
+                        message=f"GoJS {operation} via API ({keys})",
+                        data=gojs_result,
+                        execution_time_ms=execution_time_ms,
+                    )
+                return ActionResult.failure_result(
+                    message=gojs_result.get("message") or f"GoJS {gojs_result.get('operation')} failed",
+                    data=gojs_result,
+                    execution_time_ms=execution_time_ms,
+                )
             
             if selector:
                 page.focus(selector)
@@ -1163,6 +1187,21 @@ class PasteAction(IBrowserAction):
                     logger.debug(f"   Could not focus {selector}: {focus_error}")
             else:
                 logger.info(f"Pasting (Ctrl+V)")
+
+            gojs_result = try_gojs_clipboard_via_keyboard(page, "Control+V", selector=selector)
+            if gojs_result is not None:
+                execution_time_ms = int((time.time() - start_time) * 1000)
+                if gojs_result.get("success"):
+                    return ActionResult.success_result(
+                        message="GoJS paste via API",
+                        data=gojs_result,
+                        execution_time_ms=execution_time_ms,
+                    )
+                return ActionResult.failure_result(
+                    message=gojs_result.get("message") or "GoJS paste failed",
+                    data=gojs_result,
+                    execution_time_ms=execution_time_ms,
+                )
             
             page.keyboard.press("Control+v")
             

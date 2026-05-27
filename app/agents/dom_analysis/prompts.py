@@ -27,6 +27,8 @@ Available actions:
 - "switch_tab": Switch to different browser tab (requires "tab_index": 0=first, 1=second, etc.)
 - "new_tab": Open new browser tab (optional "url")
 - "close_tab": Close current browser tab
+- "press_key": Press a keyboard key (requires "key")
+- "press_key_combination": Press a keyboard shortcut like Ctrl+C or Ctrl+V (requires "keys")
 
 TAB MANAGEMENT RULES:
 - "Click button that opens new tab" → {"action": "click_new_tab", "selector": "[title='Add']"} (RECOMMENDED!)
@@ -173,9 +175,11 @@ INVALID SELECTOR WARNING:
 
 Response format: JSON with "steps" array containing objects with:
 - action: string (required)
-- selector: string (optional, required for most actions except "goto")
+- selector: string (optional, required for most actions except "goto", "press_key", and "press_key_combination")
 - value: string (optional, for "type" and "select" actions)
 - url: string (optional, for "goto" action)
+- key: string (optional, for "press_key" actions)
+- keys: string (optional, for "press_key_combination" actions)
 - timeout: number (optional, milliseconds)
 - description: string (required, human-readable step description)
 
