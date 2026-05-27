@@ -231,6 +231,8 @@ class TestGenerationPrompts:
             base_prompt += TestGenerationPrompts._get_prescriptive_examples_prompt()
         else:
             base_prompt += TestGenerationPrompts._get_exploratory_examples_prompt()
+            if TestGenerationPrompts._is_minimal_user_prompt(prompt):
+                base_prompt += TestGenerationPrompts._get_minimal_instruction_expansion_prompt()
         
         base_prompt += "\n\n" + "=" * 80
         base_prompt += "\nFINAL OUTPUT RULE — BATCH (ONE-SHOT) GENERATION (READ LAST)"
@@ -251,6 +253,17 @@ class TestGenerationPrompts:
         base_prompt += "\n"
         base_prompt += "\nFor login flows or any multi-step user story, put EVERY action as its own"
         base_prompt += "\nobject in the SAME \"steps\" array (or inside one test case's \"steps\")."
+        if mode == "exploratory":
+            base_prompt += "\n"
+            base_prompt += "\nEXPLORATORY MODE (this request):"
+            base_prompt += '\n- Root MUST be {"test_cases": [...]} with 6-10 objects — NOT a single "steps" array.'
+            base_prompt += "\n- Each test case is a separate scenario (positive, negative, boundary, security, etc.)."
+            base_prompt += "\n- Do NOT collapse everything into one happy-path test case."
+        else:
+            base_prompt += "\n"
+            base_prompt += "\nPRESCRIPTIVE MODE (this request):"
+            base_prompt += '\n- Root MUST be {"test_cases": [...]} with exactly ONE test case.'
+            base_prompt += "\n- Put every user-specified action in that case's \"steps\" array in order."
         base_prompt += "\n" + "=" * 80
         
         return base_prompt
@@ -986,6 +999,13 @@ Generate the NEXT step now (JSON only):"""
         ]
         exploratory_score = sum(1 for keyword in exploratory_keywords if keyword in prompt_lower)
         
+        # User gave exact credentials/values to type — one scripted flow, not a suite
+        if re.search(
+            r"(username|user\s*name|password|email)\s+(as|is|=|:)\s*\S+",
+            prompt_lower,
+        ):
+            return "prescriptive"
+
         # Decision logic
         # If we have multiple action verbs and prescriptive patterns, it's prescriptive
         if action_count >= 2 and prescriptive_score >= 1:
@@ -1006,6 +1026,42 @@ Generate the NEXT step now (JSON only):"""
         
         # Default to exploratory for general/ambiguous prompts
         return "exploratory"
+
+    @staticmethod
+    def _is_minimal_user_prompt(prompt: str) -> bool:
+        """True when the user gave a short, vague natural-language goal (typical for non-experts)."""
+        if not prompt:
+            return True
+        stripped = prompt.strip()
+        if len(stripped) <= 120:
+            return True
+        lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+        return len(lines) == 1 and len(stripped) <= 220
+
+    @staticmethod
+    def _get_minimal_instruction_expansion_prompt() -> str:
+        """Extra guidance when users submit brief goals like 'check the login page'."""
+        return """
+
+================================================================================
+MINIMAL USER INSTRUCTION — YOU MUST EXPAND COVERAGE
+================================================================================
+The user gave a short, non-technical goal. They did NOT list scenarios to run.
+Infer a full QA suite from the page and goal. Return AT LEAST 6 test cases in
+"test_cases" (aim for 6-10). Each test case must be independent and runnable on
+its own (include navigation/login setup steps in every case that needs them).
+
+Cover a mix of:
+- Positive: valid credentials / happy path
+- Negative: wrong password, wrong username, both invalid
+- Boundary: empty username, empty password, both empty, very long inputs
+- Security: SQL injection or script-like strings in username/password fields
+- UI/state: submit without required fields, error messages visible after failure
+
+Do NOT return only one happy-path test case when the user says things like
+"check the login page", "test login", or "validate the form".
+================================================================================
+"""
     
     @staticmethod
     def _get_prescriptive_mode_prompt() -> str:

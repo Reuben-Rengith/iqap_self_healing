@@ -1242,21 +1242,20 @@ class BaseLLMProvider(ILLMProvider):
                 else:
                     # Process test cases normally (exploratory mode or single test case)
                     
-                    # FIX: In exploratory mode, only use FIRST test case to avoid duplicates
-                    # When LLM generates 10 test cases, each has "click login" → 10 duplicate clicks!
-                    # Solution: Only execute the first (positive) test case
                     if len(test_cases) > 1:
-                        logger.info(f"Exploratory mode: {len(test_cases)} test cases generated")
-                        logger.info(f"   Available test cases:")
+                        logger.info(
+                            "Exploratory mode: keeping all %s generated test cases",
+                            len(test_cases),
+                        )
                         for idx, tc in enumerate(test_cases):
                             tc_name = tc.get("name", "Unnamed")
                             tc_type = tc.get("type", "unknown")
                             logger.info(f"      {idx+1}. [{tc_type}] {tc_name}")
-                        
-                        # Use only the FIRST test case (usually positive scenario)
-                        logger.info(f"   Using FIRST test case to avoid duplicate steps")
-                        logger.info(f"   Tip: To test multiple scenarios, run test generation multiple times")
-                        test_cases = [test_cases[0]]  # Keep only first test case
+                    elif not is_prescriptive and len(test_cases) == 1:
+                        logger.warning(
+                            "Exploratory mode: LLM returned only 1 test case; "
+                            "expected 6-10 scenarios for broad coverage"
+                        )
                     
                     for group_idx, test_case in enumerate(test_cases):
                         case_name = test_case.get("name", "Unnamed Test Case")

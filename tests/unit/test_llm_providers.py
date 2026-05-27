@@ -568,6 +568,45 @@ class TestPrompts:
         assert extracted == "{}"
 
 
+class TestGenerationModeDetection:
+    """Prescriptive vs exploratory mode from natural-language instructions."""
+
+    def test_vague_login_goal_is_exploratory(self):
+        from src.iqap.infrastructure.ai.prompts import TestGenerationPrompts
+
+        mode = TestGenerationPrompts._detect_generation_mode("Check the login page")
+        assert mode == "exploratory"
+
+    def test_explicit_credentials_is_prescriptive(self):
+        from src.iqap.infrastructure.ai.prompts import TestGenerationPrompts
+
+        mode = TestGenerationPrompts._detect_generation_mode(
+            "Enter username as standard_user and password as secret_sauce then click login"
+        )
+        assert mode == "prescriptive"
+
+    def test_parse_exploratory_keeps_all_test_cases(self):
+        provider = MockLLMProvider()
+        raw_response = """
+        {
+          "test_cases": [
+            {"name": "Valid login", "type": "positive", "description": "happy path",
+             "steps": [{"action": "goto", "url": "https://example.com", "description": "Open"}]},
+            {"name": "Wrong password", "type": "negative", "description": "bad pass",
+             "steps": [{"action": "goto", "url": "https://example.com", "description": "Open"}]}
+          ]
+        }
+        """
+        response = provider._parse_llm_response(
+            raw_response=raw_response,
+            provider_name="Test",
+            model_name="test-model",
+            user_prompt="Check the login page",
+        )
+        groups = {step["test_case_group"] for step in response.steps}
+        assert len(groups) == 2
+
+
 # Pytest configuration
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
