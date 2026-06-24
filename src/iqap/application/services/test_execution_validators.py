@@ -21,17 +21,29 @@ def is_healable_error(error_message: str) -> bool:
     Returns:
         True if error is healable (element not found, timeout, etc.)
     """
+    
     healable_patterns = [
-        "timeout",
+        "element not found",
         "not found",
-        "element not visible",
-        "element not interactable",
-        "no such element",
-        "stale element",
-        "element is not attached",
+        "locator",
+        "timeout",
+        "timed out",
+        "waiting for selector",
         "waiting for locator",
+        "not visible",
+        "is not visible",
+        "cannot click",
+        "click would not work",
+        "element not found during scroll preparation",
+        "strict mode violation",
+        "element is detached",
+        "detached",
         "selector",
+        "unable to locate",
+        "no node found",
     ]
+
+
     
     error_lower = error_message.lower()
     return any(pattern in error_lower for pattern in healable_patterns)

@@ -9,6 +9,7 @@ When SSL verification fails (corporate proxy), falls back to direct REST API cal
 import os
 import ssl
 import json
+import asyncio
 import logging
 from typing import Dict, Any
 import requests
@@ -71,13 +72,13 @@ class GeminiProvider(BaseLLMProvider):
     
     Environment variables:
     - GEMINI_API_KEY: Google AI API key (required)
-    - GEMINI_MODEL: Model to use (default: gemini-1.5-flash)
+    - GEMINI_MODEL: Model to use (default: gemini-2.5-flash-lite)
     """
     
     def __init__(
         self,
         api_key: str,
-        model: str = "gemini-1.5-flash",
+        model: str = "gemini-2.5-flash-lite",
         timeout: int = 60,
         http_proxy: str = None,
         https_proxy: str = None,
@@ -89,7 +90,7 @@ class GeminiProvider(BaseLLMProvider):
         
         Args:
             api_key: Google AI API key
-            model: Model name (default: gemini-1.5-flash)
+            model: Model name (default: gemini-2.5-flash-lite)
             timeout: Request timeout in seconds
             http_proxy: HTTP proxy URL
             https_proxy: HTTPS proxy URL
@@ -252,7 +253,8 @@ class GeminiProvider(BaseLLMProvider):
                 )
             else:
                 # Use the SDK
-                response = await self.client.generate_content_async(
+                response = await asyncio.to_thread(
+                    self.client.generate_content,
                     combined_prompt,
                     generation_config=genai.GenerationConfig(
                         temperature=0.1,
@@ -305,7 +307,8 @@ class GeminiProvider(BaseLLMProvider):
                 )
             else:
                 # Use the SDK
-                response = await self.client.generate_content_async(
+                response = await asyncio.to_thread(
+                    self.client.generate_content,
                     prompt,
                     generation_config=genai.GenerationConfig(
                         temperature=0.7,

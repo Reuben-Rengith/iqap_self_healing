@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "llama-3.1-8b-instant"
     OPENAI_MODEL: str = "gpt-4o-mini"
     CLAUDE_MODEL: str = "claude-3-5-sonnet-20241022"
-    GEMINI_MODEL: str = "gemini-1.5-flash"
+    GEMINI_MODEL: str = "gemini-2.5-flash-lite"
     BEDROCK_MODEL: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"  # AWS Bedrock model ID
     # Optional: cross-runtime name (e.g. ECS/K8s). When set, overrides BEDROCK_MODEL for the chat LLM.
     AWS_LLM_MODEL_ID: Optional[str] = None

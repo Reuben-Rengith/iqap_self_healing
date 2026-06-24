@@ -99,7 +99,7 @@ class SelfHealingService:
             
             # Prepare config for agent
             agent_config = {
-                "max_attempts": config.max_healing_attempts if config else 5,
+                "max_attempts": 20 ,#config.max_healing_attempts if config else 20,
                 "min_confidence_score": config.min_confidence_score if config else 70,
                 "auto_update": config.auto_update_on_success if config else False,
                 "require_approval": config.require_manual_approval if config else True,

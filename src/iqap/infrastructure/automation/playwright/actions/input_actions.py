@@ -650,6 +650,18 @@ class TypeAction(IBrowserAction):
     def execute(self, page: Page, **kwargs: Any) -> ActionResult:
         self.validate_parameters(**kwargs)
         
+        
+        description = (
+            kwargs.get("description")
+            or kwargs.get("_display_description")
+            or kwargs.get("step_description")
+            or ""
+        )
+
+        description_lower = str(description).lower()
+
+
+        
         selector = kwargs['selector']
         value = kwargs['value']
         delay = kwargs.get('delay', 50)  # Typing delay in ms
@@ -1004,8 +1016,11 @@ class TypeAction(IBrowserAction):
                             execution_time_ms=execution_time_ms
                         )
                 else:
-                    logger.warning(f"   Element '{selector}' not found - code editor fallback SKIPPED (description '{description_lower[:60]}...' does not indicate code editor context)")
-            
+                    #logger.warning(f"   Element '{selector}' not found - code editor fallback SKIPPED (description '{description_lower[:60]}...' does not indicate code editor context)")
+                    logger.warning(
+                        f"   Element '{selector}' not found - code editor fallback SKIPPED "
+                        f"(description '{description_lower[:60]}...' does not indicate code editor context)"
+                    )
             execution_time_ms = int((time.time() - start_time) * 1000)
             error_msg = f"Failed to type into {selector}: {error_str}"
             

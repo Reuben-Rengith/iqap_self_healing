@@ -68,6 +68,8 @@ class LLMProviderFactory:
         elif provider_name == "openai":
             if not api_key:
                 raise ValueError("api_key required for OpenAI provider")
+            kwargs.pop("ssl_cert_file", None)
+            kwargs.pop("ssl_verify", None)
             return OpenAIProvider(
                 api_key=api_key,
                 model=model or "gpt-4o-mini",
@@ -88,7 +90,7 @@ class LLMProviderFactory:
                 raise ValueError("api_key required for Gemini provider")
             return GeminiProvider(
                 api_key=api_key,
-                model=model or "gemini-1.5-flash",
+                model=model or "gemini-2.5-flash-lite",
                 **kwargs
             )
         

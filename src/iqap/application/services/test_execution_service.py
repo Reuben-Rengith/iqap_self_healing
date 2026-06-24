@@ -539,13 +539,31 @@ class TestExecutionService:
                         )
                     break
                 
+                # action = step.get("action")
+                # step_id = step.get("id") or (i + 1)  # Use ID if available, fallback to step number
+                # description = step.get("description") or action
+                # selector = step.get("selector", "")  # For form submission validation
+                # value = step.get("value")
+                # previous_step = steps[i - 1] if i > 0 else {}
+
                 action = step.get("action")
-                step_id = step.get("id") or (i + 1)  # Use ID if available, fallback to step number
-                description = step.get("description") or action
-                selector = step.get("selector", "")  # For form submission validation
+                step_id = step.get("id") or (i + 1)
+
+                description = (
+                    step.get("description")
+                    or step.get("_display_description")
+                    or action
+                    or ""
+                )
+
+                description_lower = description.lower()
+
+                selector = step.get("selector", "") or ""
                 value = step.get("value")
                 previous_step = steps[i - 1] if i > 0 else {}
                 
+
+
                 # EXECUTION-TIME FIX: Convert 'click' to 'click_new_tab' when appropriate
                 # This ensures correct action even for pre-generated steps stored in database
                 if action == "click":
@@ -650,6 +668,92 @@ class TestExecutionService:
                 if action == "click" and selector and description:
                     original_selector = selector
                     description_lower = description.lower()
+                    # SAP/Fiori launchpad tile correction
+                    # LLM often generates button[title='...'] even when the clickable tile is an <a>, <div role=button>,
+                    # or another UI5 wrapper element.
+                    sap_tile_match = re.search(
+                        r"click\s+['\"]([^'\"]+)['\"]",
+                        description,
+                        re.IGNORECASE
+                    )
+
+                    if sap_tile_match and selector.startswith("button[title="):
+                        tile_text = sap_tile_match.group(1).strip()
+
+                        selector = f"[title='{tile_text}']"
+                        step["selector"] = selector
+
+                        logger.info(
+                            f"SELECTOR FIX: Replaced overly strict SAP tile selector "
+                            f"'{original_selector}' → '{selector}'"
+                        )
+                    # Fix Add-to-cart selectors
+                    # Handles:
+                    # - "Add to cart"
+                    # - "Add 'heels' to cart"
+                    # - button[name='add']
+                    # - case-sensitive/incorrect Add to cart selectors
+                    # Fix Add-to-cart intent mapped to wrong cart link selector
+                    # Example bad generated step:
+                    # description = "Add the selected item to the cart"
+                    # selector = 'a >> text="My Cart (0)"'
+                    is_add_to_cart_intent = (
+                        "add to cart" in description_lower
+                        or re.search(r"\badd\b.*\bcart\b", description_lower) is not None
+                    )
+
+                    is_wrong_cart_selector_for_add = (
+                        "my cart" in selector.lower()
+                        or "shopping_cart" in selector.lower()
+                        or "cart" in selector.lower()
+                    )
+
+                    if is_add_to_cart_intent and is_wrong_cart_selector_for_add:
+                        selector = "button >> text=/add to cart/i"
+                        step["selector"] = selector
+                        logger.info(
+                            f"SELECTOR FIX: Replaced wrong cart selector for add-to-cart action "
+                            f"'{original_selector}' → '{selector}'"
+                        )
+                    is_add_to_cart_step = (
+                        "add to cart" in description_lower
+                        or re.search(r"\badd\b.*\bcart\b", description_lower) is not None
+                    )
+
+                    is_add_to_cart_selector = (
+                        "button[name='add']" in selector
+                        or "name='add'" in selector
+                        or "text='Add to cart'" in selector
+                        or "add" in selector.lower()
+                    )
+
+                    if is_add_to_cart_step and is_add_to_cart_selector:
+                        selector = "button >> text=/add to cart/i"
+                        step["selector"] = selector
+                        logger.info(
+                            f"SELECTOR FIX: Replaced Add-to-cart selector "
+                            f"'{original_selector}' → '{selector}'"
+                        )
+                    # Fix "Add to cart" selectors
+                    # Handles cases like:
+                    # - button >> text='Add to cart'
+                    # - button[name='add']
+                    # - wrong/hallucinated Add to cart selectors
+                        if ("add to cart" in description_lower
+                                and (
+                                    "text='Add to cart'" in selector
+                                    or "button[name='add']" in selector
+                                    or "name='add'" in selector
+                                    or "add" in selector.lower()
+                                )
+                        ):
+                            selector = "button >> text=/add to cart/i"
+                            step["selector"] = selector
+                            logger.info(
+                                f"SELECTOR FIX: Replaced Add to cart selector "
+                                f"'{original_selector}' → '{selector}'"
+                            )
+
                     
                     # Check if selector looks suspicious (contains unicode or weird patterns)
                     has_unicode = any(ord(c) > 127 for c in selector)
@@ -758,6 +862,10 @@ class TestExecutionService:
                             "after Edit Calculation click"
                         )
                 
+                logger.info(
+                    f"Prepared step {i+1}: action={action}, "
+                    f"selector={selector}, description={description[:100]}"
+                )
                 logger.info(f"Step {i+1}/{len(steps)}: {action}")
                 
                 # Send step start log

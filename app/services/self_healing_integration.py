@@ -45,7 +45,8 @@ class SelfHealingIntegration:
             Result dict with success status and healing information
         """
         action = step.get("action", "")
-        selector = step.get("selector", "")
+        #selector = step.get("selector", "")
+        selector = step.get("selector") or step.get("target") or step.get("text") or step.get("label")
         
         # Execute the step normally first
         logger.info(f"Executing step {test_step_id}: {action}")
@@ -88,13 +89,22 @@ class SelfHealingIntegration:
             healing_attempts += 1
             
             # Attempt healing
+            # healing_result = await self.healing_service.attempt_healing(
+            #     test_run_id=test_run_id,
+            #     test_step_id=test_step_id,
+            #     original_selector=selector,
+            #     action_type=action,
+            #     failure_reason=error_message,
+            #     page_context=page_context
+            # )
             healing_result = await self.healing_service.attempt_healing(
                 test_run_id=test_run_id,
                 test_step_id=test_step_id,
                 original_selector=selector,
                 action_type=action,
                 failure_reason=error_message,
-                page_context=page_context
+                page_context=page_context,
+                page_handler=page_handler
             )
             
             # If healing failed, return failure
@@ -167,23 +177,78 @@ class SelfHealingIntegration:
             "healing_attempts": healing_attempts
         }
     
-    def _is_healable_error(self, error_message: str, action: str) -> bool:
-        """
-        Check if an error is healable (element-related).
+    # def _is_healable_error(self, error_message: str, action: str) -> bool:
+    #     """
+    #     Check if an error is healable (element-related).
         
-        Args:
-            error_message: Error message from failed step
-            action: Action type that failed
+    #     Args:
+    #         error_message: Error message from failed step
+    #         action: Action type that failed
             
-        Returns:
-            True if error is healable
-        """
-        # Check if action requires selector
-        selector_actions = ["click", "type", "fill", "select", "hover", "check", "uncheck", "clear"]
-        if action.lower() not in selector_actions:
-            return False
+    #     Returns:
+    #         True if error is healable
+    #     """
+    #     # Check if action requires selector
+    #     selector_actions = ["click", "type", "fill", "select", "hover", "check", "uncheck", "clear"]
+    #     if action.lower() not in selector_actions:
+    #         return False
         
-        # Check error message for element-related issues
+    #     # Check error message for element-related issues
+    #     healable_keywords = [
+    #         "element not found",
+    #         "element not visible",
+    #         "element not attached",
+    #         "no such element",
+    #         "unable to locate element",
+    #         "could not find element",
+    #         "selector did not match",
+    #         "timeout waiting for selector",
+    #         "waiting for selector",
+    #         "target closed",
+    #         "element is not visible"
+    #     ]
+        
+    #     error_lower = error_message.lower()
+    #     return any(keyword in error_lower for keyword in healable_keywords)
+    
+    def _is_healable_error(self, error_message: str, action: str) -> bool:
+        #selector_actions = [
+        #    "click", "type", "fill", "select", "hover",
+        #    "check", "uncheck", "clear", "dblclick", "double_click"
+        #]
+        selector_actions = [
+            "click", "fill", "type", "select", "hover",
+            "check", "uncheck", "clear", "dblclick",
+            "press", "wait", "verify"
+        ]
+        ACTION_ALIASES = {
+            "set": "fill",
+            "set_value": "fill",
+            "input": "fill",
+            "enter_text": "fill",
+            "type_text": "fill",
+            "select_option": "select",
+            "doubleclick": "dblclick",
+            "double_click": "dblclick",
+            "tap": "click",
+            "press": "press",
+            "wait_for_selector": "wait",
+            "assert_visible": "verify",
+            "verify_visible": "verify"
+        }
+
+        #action_lower = action.lower()
+        action_lower = action.lower().strip()
+        action_lower = ACTION_ALIASES.get(action_lower, action_lower)
+
+        error_lower = (error_message or "").lower()
+        logger.info(f"[SelfHealingCheck] action={action_lower}")
+        logger.info(f"[SelfHealingCheck] error={error_lower[:500]}")
+
+        if action_lower not in selector_actions:
+            logger.info(f"[SelfHealingCheck] Not healable: unsupported action={action_lower}")
+            return False
+
         healable_keywords = [
             "element not found",
             "element not visible",
@@ -194,65 +259,132 @@ class SelfHealingIntegration:
             "selector did not match",
             "timeout waiting for selector",
             "waiting for selector",
-            "target closed",
-            "element is not visible"
+
+        # Playwright-specific
+            "waiting for locator",
+            "locator.click",
+            "locator.fill",
+            "locator.hover",
+            "locator.check",
+            "locator.dblclick",
+            "timeout",
+            "timeout 30000ms exceeded",
+            "strict mode violation",
+
+        # Selenium-style
+            "nosuchelementexception",
+            "staleelementreferenceexception",
+            "elementclickinterceptedexception",
         ]
+        if "timeout" in error_lower and ("selector" in error_lower or "locator" in error_lower or "element" in error_lower):
+            return True
+        matched = [kw for kw in healable_keywords if kw in error_lower]
+
+        if matched:
+            logger.info(f"[SelfHealingCheck] Healable error matched: {matched}")
+            return True
+
+        logger.info("[SelfHealingCheck] Not healable: no keyword matched")
+        return False
+
+
+    # def get_page_context(self, page: Any) -> Dict[str, Any]:
+    #     """
+    #     Extract page context for healing.
         
-        error_lower = error_message.lower()
-        return any(keyword in error_lower for keyword in healable_keywords)
-    
-    def get_page_context(self, page: Any) -> Dict[str, Any]:
-        """
-        Extract page context for healing.
-        
-        Args:
-            page: Browser page object (Playwright or Selenium)
+    #     Args:
+    #         page: Browser page object (Playwright or Selenium)
             
-        Returns:
-            Dict with page context
-        """
+    #     Returns:
+    #         Dict with page context
+    #     """
+    #     context = {
+    #         "url": "",
+    #         "title": "",
+    #         "html": "",
+    #         "attributes": {},
+    #         "element_type": ""
+    #     }
+        
+    #     try:
+    #         # Try to get URL
+    #         if hasattr(page, "url"):
+    #             context["url"] = page.url
+    #         elif hasattr(page, "current_url"):
+    #             context["url"] = page.current_url
+            
+    #         # Try to get title
+    #         if hasattr(page, "title"):
+    #             title = page.title()
+    #             context["title"] = title if isinstance(title, str) else ""
+            
+    #         # Try to get page HTML
+    #         if hasattr(page, "content"):
+    #             html = page.content()
+    #             context["html"] = html if isinstance(html, str) else ""
+    #         elif hasattr(page, "page_source"):
+    #             context["html"] = page.page_source
+            
+    #     except Exception as e:
+    #         logger.warning(f"Error extracting page context: {e}")
+        
+    #     return context
+
+    async def get_page_context(self, page: Any) -> Dict[str, Any]:
         context = {
             "url": "",
             "title": "",
             "html": "",
             "attributes": {},
-            "element_type": ""
+            "element_type": "",
+            "element_text": ""
         }
-        
+
         try:
-            # Try to get URL
             if hasattr(page, "url"):
                 context["url"] = page.url
             elif hasattr(page, "current_url"):
                 context["url"] = page.current_url
-            
-            # Try to get title
+
             if hasattr(page, "title"):
                 title = page.title()
-                context["title"] = title if isinstance(title, str) else ""
-            
-            # Try to get page HTML
+                if hasattr(title, "__await__"):
+                    title = await title
+                context["title"] = title or ""
+
             if hasattr(page, "content"):
                 html = page.content()
-                context["html"] = html if isinstance(html, str) else ""
+                if hasattr(html, "__await__"):
+                    html = await html
+                context["html"] = html or ""
             elif hasattr(page, "page_source"):
-                context["html"] = page.page_source
-            
+                context["html"] = page.page_source or ""
+
         except Exception as e:
             logger.warning(f"Error extracting page context: {e}")
-        
+
         return context
 
 
-async def execute_with_self_healing(
-    test_run_id: int,
-    test_step_id: int,
-    step_executor_func: callable,
-    step: Dict[str, Any],
-    page: Any,
-    db: Session,
-    llm_config: Optional[Dict[str, Any]] = None
-) -> Dict[str, Any]:
+# async def execute_with_self_healing(
+#     test_run_id: int,
+#     test_step_id: int,
+#     step_executor_func: callable,
+#     step: Dict[str, Any],
+#     page: Any,
+#     db: Session,
+#     llm_config: Optional[Dict[str, Any]] = None
+# ) -> Dict[str, Any]:
+# async def execute_step_with_healing(
+#     self,
+#     test_run_id: int,
+#     test_step_id: int,
+#     step_executor_func: callable,
+#     step: Dict[str, Any],
+#     page_context: Dict[str, Any],
+#     page_handler: Any = None,
+#     max_healing_retries: int = 1
+# ) -> Dict[str, Any]:
     """
     Convenience function to execute a step with self-healing.
     
@@ -268,17 +400,48 @@ async def execute_with_self_healing(
     Returns:
         Result dict with success and healing info
     """
-    integration = SelfHealingIntegration(db=db, llm_config=llm_config)
+    # integration = SelfHealingIntegration(db=db, llm_config=llm_config)
     
-    # Extract page context
-    page_context = integration.get_page_context(page)
+    # # Extract page context
+    # page_context = integration.get_page_context(page)
     
     # Execute with healing
+    # return await integration.execute_step_with_healing(
+    #     test_run_id=test_run_id,
+    #     test_step_id=test_step_id,
+    #     step_executor_func=step_executor_func,
+    #     step=step,
+    #     page_context=page_context
+    # )
+    # return await integration.execute_step_with_healing(
+    #     test_run_id=test_run_id,
+    #     test_step_id=test_step_id,
+    #     step_executor_func=step_executor_func,
+    #     step=step,
+    #     page_context=page_context,
+    #     page_handler=page
+    # )
+async def execute_with_self_healing(
+    test_run_id: int,
+    test_step_id: int,
+    step_executor_func: callable,
+    step: Dict[str, Any],
+    page: Any,
+    db: Session,
+    llm_config: Optional[Dict[str, Any]] = None,
+    max_healing_retries: int = 1
+) -> Dict[str, Any]:
+
+    integration = SelfHealingIntegration(db=db, llm_config=llm_config)
+
+    page_context = await integration.get_page_context(page)
+
     return await integration.execute_step_with_healing(
         test_run_id=test_run_id,
         test_step_id=test_step_id,
         step_executor_func=step_executor_func,
         step=step,
-        page_context=page_context
+        page_context=page_context,
+        page_handler=page,
+        max_healing_retries=max_healing_retries
     )
-

@@ -262,10 +262,245 @@ class TestExecutorAdapter:
             logger.info(f"Injected {scroll_injected_count} palette scroll step(s) automatically")
         
         return result_steps
-    
+
     def _get_llm_config(self) -> dict:
         """Get LLM configuration from settings."""
         return settings.get_llm_factory_config()
+
+    def _get_ordered_test_steps(self, db: Session, test_run_id: int) -> list:
+        """
+        Load test steps in the correct execution order.
+
+        Why this is needed:
+        - step_number resets for each test_case_group.
+        - If we order only by TestStep.step_number, multiple test cases get interleaved:
+              TC1 step 1, TC2 step 1, TC3 step 1,
+              TC1 step 2, TC2 step 2, TC3 step 2...
+        - This method preserves test case grouping:
+              TC1 step 1, TC1 step 2, TC1 step 3,
+              TC2 step 1, TC2 step 2, TC2 step 3...
+        """
+
+        raw_steps = (
+            db.query(TestStep)
+            .filter(TestStep.test_run_id == test_run_id)
+            .order_by(TestStep.id.asc())
+            .all()
+        )
+
+        if not raw_steps:
+            return []
+
+        has_grouped_steps = any(step.test_case_group for step in raw_steps)
+
+        # If no test_case_group exists, support old/imported single-test flows.
+        if not has_grouped_steps:
+            ordered_steps = sorted(
+                raw_steps,
+                key=lambda step: (
+                    step.step_number or 0,
+                    step.id or 0,
+                ),
+            )
+        else:
+            # Preserve first-seen test case group order based on DB insertion order.
+            group_order = {}
+
+            for step in raw_steps:
+                group = step.test_case_group or "__ungrouped__"
+
+                if group not in group_order:
+                    group_order[group] = len(group_order)
+
+            ordered_steps = sorted(
+                raw_steps,
+                key=lambda step: (
+                    group_order.get(step.test_case_group or "__ungrouped__", 999999),
+                    step.step_number or 0,
+                    step.id or 0,
+                ),
+            )
+
+        logger.info("Execution order for test_run_id=%s:", test_run_id)
+
+        for index, step in enumerate(ordered_steps, start=1):
+            logger.info(
+                "Exec %s: db_id=%s group=%s step_number=%s action=%s selector=%s",
+                index,
+                step.id,
+                step.test_case_group,
+                step.step_number,
+                step.action,
+                step.selector,
+            )
+
+        return ordered_steps
+
+    async def execute_test_run(
+        self,
+        test_run_id: int,
+        db: Session,
+        background_tasks: Optional[any] = None
+    ) -> None:
+        """
+        Execute a complete test run.
+
+        Maintains compatibility with old interface.
+
+        Args:
+            test_run_id: Test run ID
+            db: Database session
+            background_tasks: Optional background tasks
+        """
+        try:
+            logger.info(f"Executing test run {test_run_id}")
+
+            # Get test run from database
+            test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+            if not test_run:
+                raise ValueError(f"Test run {test_run_id} not found")
+
+            # Update status and set started_at timestamp
+            test_run.status = "running"
+            test_run.started_at = datetime.now(UTC)
+            db.commit()
+
+            # CRITICAL FIX:
+            # Do NOT order only by TestStep.step_number.
+            # Since step_number resets per test_case_group, ordering only by step_number
+            # causes all step 1s to execute first, then all step 2s, etc.
+            db_steps = self._get_ordered_test_steps(db, test_run_id)
+
+            # Generate steps if not already done
+            # Only generate if BOTH structured_steps and db_steps are missing.
+            if not test_run.structured_steps and len(db_steps) == 0:
+                logger.info("No steps found, generating them now...")
+
+                await self.generate_steps_only(test_run_id, db)
+                db.refresh(test_run)
+
+                # Reload db_steps after generation using correct grouped ordering.
+                db_steps = self._get_ordered_test_steps(db, test_run_id)
+            else:
+                logger.info(
+                    f"Using existing {len(db_steps)} steps from database "
+                    f"(imported or edited)"
+                )
+
+            # Convert database steps to execution format
+            steps_with_ids = []
+
+            for db_step in db_steps:
+                step_data = {
+                    "id": db_step.id,
+                    "action": db_step.action,
+                    "description": db_step.description,
+                    "selector": db_step.selector,
+                    "value": db_step.value,
+                    "url": db_step.url,
+                    "timeout": db_step.timeout,
+                    "expected_result": db_step.expected_result,
+                    "test_case_group": db_step.test_case_group,
+                    "test_case_type": db_step.test_case_type,
+                }
+
+                # Restore extra parameters for special actions like gojs_drag, gojs_click, etc.
+                if db_step.extra_params:
+                    try:
+                        extra = json.loads(db_step.extra_params)
+                        step_data.update(extra)
+                        logger.debug(
+                            f"   Restored extra params for step "
+                            f"{db_step.step_number}: {list(extra.keys())}"
+                        )
+                    except json.JSONDecodeError:
+                        logger.warning(
+                            f"   Failed to parse extra_params for step "
+                            f"{db_step.step_number}"
+                        )
+
+                # For wait_for_text, map DB value back to text for execution.
+                if db_step.action == "wait_for_text" and db_step.value:
+                    step_data["text"] = db_step.value
+
+                steps_with_ids.append(step_data)
+
+            # Execute using new service
+            result = await self.service.execute_test(
+                test_run_id=test_run_id,
+                steps=steps_with_ids,
+                framework=test_run.automation_framework or "playwright",
+                browser_type=test_run.browser_type or "chromium",
+                headless=True,
+                db=db,
+            )
+
+            # Update test run status and completed_at timestamp
+            if result["success"]:
+                test_run.status = "completed"
+            else:
+                test_run.status = "failed"
+                test_run.error_message = f"{result['failed_steps']} step(s) failed"
+
+            test_run.completed_at = datetime.now(UTC)
+            db.commit()
+
+            # Auto-trigger RCA for failed tests if enabled
+            if test_run.status == "failed" and settings.AUTO_RCA_ENABLED:
+                if result["failed_steps"] >= settings.AUTO_RCA_MIN_FAILED_STEPS:
+                    logger.info(
+                        f"Auto-triggering Root Cause Analysis for test run "
+                        f"{test_run_id} ({result['failed_steps']} failed steps)"
+                    )
+                    await self._auto_trigger_rca(test_run_id, db)
+                else:
+                    logger.info(
+                        f"Skipping auto-RCA: only {result['failed_steps']} "
+                        f"failed step(s), minimum is "
+                        f"{settings.AUTO_RCA_MIN_FAILED_STEPS}"
+                    )
+
+            # Auto-create baselines if enabled
+            if test_run.auto_create_baselines and test_run.status == "completed":
+                logger.info(f"Auto-creating baselines for test run {test_run_id}")
+                await self._auto_create_baselines(test_run_id, test_run, db)
+
+            # Send WebSocket status notification
+            if self.websocket_manager:
+                await self.websocket_manager.send_message(
+                    test_run_id,
+                    "status",
+                    {"status": test_run.status},
+                )
+                logger.info(f"Sent status update via WebSocket: {test_run.status}")
+
+            logger.info(
+                f"Test run {test_run_id} completed: "
+                f"{result['passed_steps']}/{result['total_steps']} passed"
+            )
+
+        except Exception as e:
+            logger.error(f"Test execution failed: {e}")
+
+            # Update status to failed and set completed_at timestamp
+            test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+
+            if test_run:
+                test_run.status = "failed"
+                test_run.error_message = str(e)
+                test_run.completed_at = datetime.now(UTC)
+                db.commit()
+
+                # Send WebSocket status notification for failure
+                if self.websocket_manager:
+                    await self.websocket_manager.send_message(
+                        test_run_id,
+                        "status",
+                        {"status": "failed"},
+                    )
+                    logger.info("Sent failure status update via WebSocket")
+
+            raise
     
     async def generate_steps_only(self, test_run_id: int, db: Session) -> None:
         """
@@ -1660,143 +1895,297 @@ class TestExecutorAdapter:
         
         return None
     
-    async def execute_test_run(
-        self,
-        test_run_id: int,
-        db: Session,
-        background_tasks: Optional[any] = None
-    ) -> None:
+    # async def execute_test_run(
+    #     self,
+    #     test_run_id: int,
+    #     db: Session,
+    #     background_tasks: Optional[any] = None
+    # ) -> None:
+    #     """
+    #     Execute a complete test run.
+        
+    #     Maintains compatibility with old interface.
+        
+    #     Args:
+    #         test_run_id: Test run ID
+    #         db: Database session
+    #         background_tasks: Optional background tasks
+    #     """
+    #     try:
+    #         logger.info(f"Executing test run {test_run_id}")
+            
+    #         # Get test run from database
+    #         test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+    #         if not test_run:
+    #             raise ValueError(f"Test run {test_run_id} not found")
+            
+    #         # Update status and set started_at timestamp
+    #         test_run.status = "running"
+    #         test_run.started_at = datetime.now(UTC)
+    #         db.commit()
+            
+    #         # Check if steps exist in database (for imported or edited tests)
+    #         db_steps = db.query(TestStep).filter(TestStep.test_run_id == test_run_id).order_by(TestStep.step_number).all()
+            
+    #         # Generate steps if not already done (only if BOTH structured_steps and db_steps are missing)
+    #         if not test_run.structured_steps and len(db_steps) == 0:
+    #             logger.info(f"No steps found, generating them now...")
+    #             await self.generate_steps_only(test_run_id, db)
+    #             db.refresh(test_run)
+    #             # Reload db_steps after generation
+    #             db_steps = db.query(TestStep).filter(TestStep.test_run_id == test_run_id).order_by(TestStep.step_number).all()
+    #         else:
+    #             logger.info(f"Using existing {len(db_steps)} steps from database (imported or edited)")
+            
+    #         # Convert database steps to execution format (use edited descriptions!)
+    #         steps_with_ids = []
+    #         for db_step in db_steps:
+    #             step_data = {
+    #                 'id': db_step.id,
+    #                 'action': db_step.action,
+    #                 'description': db_step.description,  # Use edited description
+    #                 'selector': db_step.selector,
+    #                 'value': db_step.value,
+    #                 'url': db_step.url,  # URL for goto/navigation actions
+    #                 'timeout': db_step.timeout,  # Timeout for wait actions
+    #                 'expected_result': db_step.expected_result,
+    #                 'test_case_group': db_step.test_case_group,
+    #                 'test_case_type': db_step.test_case_type,
+    #             }
+                
+    #             # Restore extra parameters (for gojs_drag, gojs_click, etc.)
+    #             if db_step.extra_params:
+    #                 try:
+    #                     extra = json.loads(db_step.extra_params)
+    #                     step_data.update(extra)
+    #                     logger.debug(f"   Restored extra params for step {db_step.step_number}: {list(extra.keys())}")
+    #                 except json.JSONDecodeError:
+    #                     logger.warning(f"   Failed to parse extra_params for step {db_step.step_number}")
+                
+    #             # For wait_for_text, map 'value' back to 'text' for execution
+    #             if db_step.action == "wait_for_text" and db_step.value:
+    #                 step_data['text'] = db_step.value  # Map value → text for wait_for_text
+                
+    #             steps_with_ids.append(step_data)
+            
+    #         # Execute using new service
+    #         result = await self.service.execute_test(
+    #             test_run_id=test_run_id,
+    #             steps=steps_with_ids,
+    #             framework=test_run.automation_framework or "playwright",
+    #             browser_type=test_run.browser_type or "chromium",
+    #             headless=True,  # Run in headless mode with screenshot capture
+    #             db=db  # Pass database session for execution logging
+    #         )
+            
+    #         # Update test run status and completed_at timestamp
+    #         if result["success"]:
+    #             test_run.status = "completed"
+    #         else:
+    #             test_run.status = "failed"
+    #             test_run.error_message = f"{result['failed_steps']} step(s) failed"
+            
+    #         test_run.completed_at = datetime.now(UTC)
+    #         db.commit()
+            
+    #         # Auto-trigger RCA for failed tests if enabled
+    #         if test_run.status == "failed" and settings.AUTO_RCA_ENABLED:
+    #             if result['failed_steps'] >= settings.AUTO_RCA_MIN_FAILED_STEPS:
+    #                 logger.info(f"Auto-triggering Root Cause Analysis for test run {test_run_id} ({result['failed_steps']} failed steps)")
+    #                 await self._auto_trigger_rca(test_run_id, db)
+    #             else:
+    #                 logger.info(f"Skipping auto-RCA: only {result['failed_steps']} failed step(s), minimum is {settings.AUTO_RCA_MIN_FAILED_STEPS}")
+            
+    #         # Auto-create baselines if enabled
+    #         if test_run.auto_create_baselines and test_run.status == "completed":
+    #             logger.info(f"Auto-creating baselines for test run {test_run_id}")
+    #             await self._auto_create_baselines(test_run_id, test_run, db)
+            
+    #         # Send WebSocket status notification
+    #         if self.websocket_manager:
+    #             await self.websocket_manager.send_message(
+    #                 test_run_id,
+    #                 "status",
+    #                 {"status": test_run.status}
+    #             )
+    #             logger.info(f"Sent status update via WebSocket: {test_run.status}")
+            
+    #         logger.info(f"Test run {test_run_id} completed: {result['passed_steps']}/{result['total_steps']} passed")
+            
+    #     except Exception as e:
+    #         logger.error(f"Test execution failed: {e}")
+            
+    #         # Update status to failed and set completed_at timestamp
+    #         test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+    #         if test_run:
+    #             test_run.status = "failed"
+    #             test_run.error_message = str(e)
+    #             test_run.completed_at = datetime.now(UTC)
+    #             db.commit()
+                
+    #             # Send WebSocket status notification for failure
+    #             if self.websocket_manager:
+    #                 await self.websocket_manager.send_message(
+    #                     test_run_id,
+    #                     "status",
+    #                     {"status": "failed"}
+    #                 )
+    #                 logger.info(f"Sent failure status update via WebSocket")
+            
+    #         raise
+    async def execute_test_run(self,test_run_id: int,db: Session,background_tasks: Optional[any] = None) -> None:
         """
-        Execute a complete test run.
-        
-        Maintains compatibility with old interface.
-        
-        Args:
-            test_run_id: Test run ID
-            db: Database session
-            background_tasks: Optional background tasks
+    Execute a complete test run.
+
+    Maintains compatibility with old interface.
+
+    Args:
+        test_run_id: Test run ID
+        db: Database session
+        background_tasks: Optional background tasks
         """
         try:
             logger.info(f"Executing test run {test_run_id}")
-            
-            # Get test run from database
+
+        # Get test run from database
             test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
             if not test_run:
                 raise ValueError(f"Test run {test_run_id} not found")
-            
-            # Update status and set started_at timestamp
+
+        # Update status and set started_at timestamp
             test_run.status = "running"
             test_run.started_at = datetime.now(UTC)
             db.commit()
-            
-            # Check if steps exist in database (for imported or edited tests)
-            db_steps = db.query(TestStep).filter(TestStep.test_run_id == test_run_id).order_by(TestStep.step_number).all()
-            
-            # Generate steps if not already done (only if BOTH structured_steps and db_steps are missing)
+
+        # CRITICAL FIX:
+        # Do NOT order only by TestStep.step_number.
+        # Since step_number resets per test_case_group, ordering only by step_number
+        # causes all step 1s to execute first, then all step 2s, etc.
+            db_steps = self._get_ordered_test_steps(db, test_run_id)
+
+        # Generate steps if not already done
+        # Only generate if BOTH structured_steps and db_steps are missing.
             if not test_run.structured_steps and len(db_steps) == 0:
-                logger.info(f"No steps found, generating them now...")
+                logger.info("No steps found, generating them now...")
+
                 await self.generate_steps_only(test_run_id, db)
                 db.refresh(test_run)
-                # Reload db_steps after generation
-                db_steps = db.query(TestStep).filter(TestStep.test_run_id == test_run_id).order_by(TestStep.step_number).all()
+
+            # Reload db_steps after generation using correct grouped ordering.
+                db_steps = self._get_ordered_test_steps(db, test_run_id)
             else:
                 logger.info(f"Using existing {len(db_steps)} steps from database (imported or edited)")
-            
-            # Convert database steps to execution format (use edited descriptions!)
+
+        # Convert database steps to execution format
             steps_with_ids = []
+
             for db_step in db_steps:
                 step_data = {
-                    'id': db_step.id,
-                    'action': db_step.action,
-                    'description': db_step.description,  # Use edited description
-                    'selector': db_step.selector,
-                    'value': db_step.value,
-                    'url': db_step.url,  # URL for goto/navigation actions
-                    'timeout': db_step.timeout,  # Timeout for wait actions
-                    'expected_result': db_step.expected_result,
-                    'test_case_group': db_step.test_case_group,
-                    'test_case_type': db_step.test_case_type,
+                    "id": db_step.id,
+                    "action": db_step.action,
+                    "description": db_step.description,
+                    "selector": db_step.selector,
+                    "value": db_step.value,
+                    "url": db_step.url,
+                    "timeout": db_step.timeout,
+                    "expected_result": db_step.expected_result,
+                    "test_case_group": db_step.test_case_group,
+                    "test_case_type": db_step.test_case_type,
                 }
-                
-                # Restore extra parameters (for gojs_drag, gojs_click, etc.)
+
+            # Restore extra parameters for special actions like gojs_drag, gojs_click, etc.
                 if db_step.extra_params:
                     try:
                         extra = json.loads(db_step.extra_params)
                         step_data.update(extra)
-                        logger.debug(f"   Restored extra params for step {db_step.step_number}: {list(extra.keys())}")
+                        logger.debug(
+                            f"   Restored extra params for step {db_step.step_number}: {list(extra.keys())}"
+                        )
                     except json.JSONDecodeError:
-                        logger.warning(f"   Failed to parse extra_params for step {db_step.step_number}")
-                
-                # For wait_for_text, map 'value' back to 'text' for execution
+                        logger.warning(
+                            f"   Failed to parse extra_params for step {db_step.step_number}"
+                        )
+
+            # For wait_for_text, map DB value back to text for execution.
                 if db_step.action == "wait_for_text" and db_step.value:
-                    step_data['text'] = db_step.value  # Map value → text for wait_for_text
-                
+                    step_data["text"] = db_step.value
+
                 steps_with_ids.append(step_data)
-            
-            # Execute using new service
+
+        # Execute using new service
             result = await self.service.execute_test(
                 test_run_id=test_run_id,
                 steps=steps_with_ids,
                 framework=test_run.automation_framework or "playwright",
                 browser_type=test_run.browser_type or "chromium",
-                headless=True,  # Run in headless mode with screenshot capture
-                db=db  # Pass database session for execution logging
+                headless=True,
+                db=db,
             )
-            
-            # Update test run status and completed_at timestamp
+
+        # Update test run status and completed_at timestamp
             if result["success"]:
                 test_run.status = "completed"
             else:
                 test_run.status = "failed"
                 test_run.error_message = f"{result['failed_steps']} step(s) failed"
-            
+
             test_run.completed_at = datetime.now(UTC)
             db.commit()
-            
-            # Auto-trigger RCA for failed tests if enabled
+
+        # Auto-trigger RCA for failed tests if enabled
             if test_run.status == "failed" and settings.AUTO_RCA_ENABLED:
-                if result['failed_steps'] >= settings.AUTO_RCA_MIN_FAILED_STEPS:
-                    logger.info(f"Auto-triggering Root Cause Analysis for test run {test_run_id} ({result['failed_steps']} failed steps)")
+                if result["failed_steps"] >= settings.AUTO_RCA_MIN_FAILED_STEPS:
+                    logger.info(
+                        f"Auto-triggering Root Cause Analysis for test run {test_run_id} "
+                        f"({result['failed_steps']} failed steps)"
+                    )
                     await self._auto_trigger_rca(test_run_id, db)
                 else:
-                    logger.info(f"Skipping auto-RCA: only {result['failed_steps']} failed step(s), minimum is {settings.AUTO_RCA_MIN_FAILED_STEPS}")
-            
-            # Auto-create baselines if enabled
+                    logger.info(
+                        f"Skipping auto-RCA: only {result['failed_steps']} failed step(s), "
+                        f"minimum is {settings.AUTO_RCA_MIN_FAILED_STEPS}"
+                    )
+
+        # Auto-create baselines if enabled
             if test_run.auto_create_baselines and test_run.status == "completed":
                 logger.info(f"Auto-creating baselines for test run {test_run_id}")
                 await self._auto_create_baselines(test_run_id, test_run, db)
-            
-            # Send WebSocket status notification
+
+        # Send WebSocket status notification
             if self.websocket_manager:
                 await self.websocket_manager.send_message(
                     test_run_id,
                     "status",
-                    {"status": test_run.status}
+                    {"status": test_run.status},
                 )
                 logger.info(f"Sent status update via WebSocket: {test_run.status}")
-            
-            logger.info(f"Test run {test_run_id} completed: {result['passed_steps']}/{result['total_steps']} passed")
-            
+
+            logger.info(
+                f"Test run {test_run_id} completed: "
+                f"{result['passed_steps']}/{result['total_steps']} passed"
+            )
+
         except Exception as e:
             logger.error(f"Test execution failed: {e}")
-            
+
             # Update status to failed and set completed_at timestamp
             test_run = db.query(TestRun).filter(TestRun.id == test_run_id).first()
+
             if test_run:
                 test_run.status = "failed"
                 test_run.error_message = str(e)
                 test_run.completed_at = datetime.now(UTC)
                 db.commit()
-                
-                # Send WebSocket status notification for failure
+
+            # Send WebSocket status notification for failure
                 if self.websocket_manager:
                     await self.websocket_manager.send_message(
                         test_run_id,
                         "status",
-                        {"status": "failed"}
+                        {"status": "failed"},
                     )
-                    logger.info(f"Sent failure status update via WebSocket")
-            
+                    logger.info("Sent failure status update via WebSocket")
+
             raise
     
     def is_test_running(self, test_run_id: int) -> bool:
@@ -1835,7 +2224,9 @@ class TestExecutorAdapter:
         """
         logger.info(f"Cancelling test run {test_run_id}")
         return self.service.cancel_test(test_run_id)
-    
+#-----------------------------------------------------------------------------------------------------------
+#-----------------------------------------------------------------------------------------------------------
+#-----------------------------------------------------------------------------------------------------------    
     async def _auto_create_baselines(self, test_run_id: int, test_run: TestRun, db: Session) -> None:
         """
         Automatically create baselines from all screenshots in a test run.
